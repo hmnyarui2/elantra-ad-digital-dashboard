@@ -1,0 +1,66 @@
+package kr.hmnya.gauge;
+
+/** CAN에서 해석한 현재 차량 상태. 디코더 스레드가 쓰고 UI가 읽음. */
+public final class VehicleState {
+    public volatile float rpm;
+    public volatile float speedKmh;
+    public volatile float coolantC = Float.NaN;
+    public volatile float oilC = Float.NaN;   // 이 차는 고정값이라 안 씀
+    /** 흡기온 (EMS15 0x547 또는 EMS5 0x2A0) */
+    public volatile float iatC = Float.NaN;
+    /** TPMS11 0x593: 앞왼, 앞오, 뒤왼, 뒤오 (원시값, 단위는 tpmsUnit) */
+    public final int[] tpms = {-1, -1, -1, -1};
+    public volatile int tpmsUnit = -1;
+    public volatile boolean tpmsWarn;
+    public volatile long tpmsMs;
+    /** EMS14 0x545: 배터리 전압, 엔진 경고등(MIL) */
+    public volatile float battV = Float.NaN;
+    public volatile boolean mil;
+    /** 후진 스위치 (CGW1 0x541 바이트6 0x40) */
+    public volatile boolean reverse;
+    public volatile float boostBar = Float.NaN;
+    public volatile float throttlePct;
+    public volatile float brakeBar;
+    public volatile boolean brakeValid;
+    public volatile boolean brakeOn;
+    public volatile boolean clutch;
+    public volatile float latG = Float.NaN;
+    public volatile float longG = Float.NaN;
+
+    public volatile long lastFrameMs;
+    public volatile int framesPerSec;
+    /** 동글 OTA 상태 (0x7FD): 0 대기 1 Wi-Fi 연결 중 2 Wi-Fi 못 찾음 3 확인 중 4 최신 5 받는 중 6 실패 7 주행 중이라 미룸 8 Wi-Fi 미설정 9 재부팅 */
+    public volatile int dongleOta = 0, dongleOtaProg = 0;
+    public volatile int dongleMinApp = 0;   // 동글이 요구하는 최소 앱 버전 (주*1000000+기능*1000+패치, 0 = 모름/옛 펌웨어)
+    /** 동글 펌웨어 버전 (YYYYMMDDHHMM), 0이면 모름 */
+    public volatile long dongleFw;
+
+    /** 앞바퀴(구동륜) 평균 속도, WHL_SPD11 0x386. 0.03125km/h 단위라 저속에서도 정밀 */
+    public volatile float wheelKmh;
+    public volatile long wheelMs;
+
+    /** GPS 보정값 (GpsCal이 학습): 화면 속도 = CAN 속도 × speedCal */
+    public volatile float speedCal = 1f;
+    public volatile int speedCalN = 0;
+    public volatile float gpsKmh = Float.NaN;
+
+    /** 보정 전 CAN 속도: 바퀴 속도(정밀) 우선, 없으면 EMS11 */
+    public float rawSpeed() {
+        return System.currentTimeMillis() - wheelMs < 500 ? wheelKmh : speedKmh;
+    }
+
+    /** 화면·통계용 속도 (GPS 보정 적용) */
+    public float displaySpeed() {
+        return rawSpeed() * speedCal;
+    }
+
+    /** 기어 판정용 속도: 바퀴 속도가 들어오면 그걸, 아니면 EMS11 속도(1km/h 단위). 보정 안 함 (rpm과의 비율이 기준) */
+    public float gearSpeed() {
+        return System.currentTimeMillis() - wheelMs < 500 ? wheelKmh : speedKmh;
+    }
+
+    /** 현재 1000rpm당 속도 (기어비 보정용 디버그 값) */
+    public float kmhPer1000() {
+        return rpm > 500 ? gearSpeed() / (rpm / 1000f) : 0f;
+    }
+}

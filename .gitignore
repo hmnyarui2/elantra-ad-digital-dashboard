@@ -1,0 +1,12 @@
+# 빌드 결과
+build/
+firmware/*/build/
+*.apk
+
+# 폰에서 가져온 로그
+logs/
+
+# 앱 서명 키 (공개 저장소에 올리면 안 됨)
+*.keystore
+
+.DS_Store

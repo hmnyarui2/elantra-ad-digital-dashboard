@@ -1,0 +1,1626 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>html,body{margin:0}</style>
+</head>
+<body>
+<title>아반떼 N 레브매치</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&family=Saira+Semi+Condensed:wght@500;600;700&display=swap">
+<style>
+/* Layout: one instrument on top (tach dial with the readout and controls beside it),
+   then the per-gear ladder, then reference tables, then car setup last. */
+:root {
+  --bg: #eceff3;
+  --surface: #f7f9fb;
+  --ink: #141d28;
+  --muted: #566373;
+  --line: #ccd4dd;
+  --track: #dbe1e8;
+  --now: #1c5fc4;
+  --target: #c9620a;
+  --danger: #c62828;
+  --warn: #8f6200;
+  --ok: #1d7a4f;
+  --font-num: "Saira Semi Condensed", "IBM Plex Sans KR", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e141b; --surface: #161e28; --ink: #e4eaf1; --muted: #8d9aaa; --line: #2a3644;
+    --track: #212c39; --now: #6aa5ff; --target: #ffa348; --danger: #ff6b6b; --warn: #e3b341; --ok: #4cc38a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e141b; --surface: #161e28; --ink: #e4eaf1; --muted: #8d9aaa; --line: #2a3644;
+  --track: #212c39; --now: #6aa5ff; --target: #ffa348; --danger: #ff6b6b; --warn: #e3b341; --ok: #4cc38a;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: var(--font-body); font-size: 15px; line-height: 1.6;
+}
+.wrap {
+  max-width: 1040px; margin: 0 auto;
+  padding-block: 28px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 40px;
+}
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 18px; font-weight: 600; text-wrap: balance; }
+.sub { color: var(--muted); font-size: 14px; }
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+header { display: flex; flex-direction: column; gap: 4px; }
+section { display: flex; flex-direction: column; gap: 14px; }
+.lead { color: var(--muted); max-width: 62ch; font-size: 14px; }
+
+/* ---------- instrument ---------- */
+.bench { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+.dial-col { display: flex; flex-direction: column; gap: 10px; align-items: center; min-width: 0; }
+#dial { width: 100%; max-width: 420px; height: auto; display: block; }
+.d-track { fill: none; stroke: var(--track); stroke-width: 8; }
+.d-red { fill: none; stroke: var(--danger); stroke-width: 8; }
+.d-tick { stroke: var(--ink); stroke-width: 2; }
+.d-tick.minor { stroke: var(--muted); stroke-width: 1; }
+.d-numeral { fill: var(--ink); font-family: var(--font-num); font-size: 19px; font-weight: 600; }
+.d-numeral.red { fill: var(--danger); }
+.blip-arc { fill: none; stroke: var(--target); stroke-width: 8; }
+.blip-arc.up { stroke: var(--now); }
+.needle path { fill: var(--now); }
+.needle, .mark { transition: transform .28s cubic-bezier(.2,.8,.3,1); }
+.mark path { fill: var(--target); }
+.mark.over path { fill: var(--danger); }
+.hub { fill: var(--ink); }
+.delta { fill: var(--target); font-family: var(--font-num); font-size: 31px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.delta.up { fill: var(--now); }
+.delta.over { fill: var(--danger); }
+.delta-label { fill: var(--muted); font-family: var(--font-body); font-size: 11px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: center; color: var(--muted); font-size: 12.5px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 14px; height: 4px; border-radius: 2px; background: var(--now); display: inline-block; }
+.sw.t { background: var(--target); }
+.sw.r { background: var(--danger); }
+
+.panel { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.readout { display: grid; grid-template-columns: auto 1fr; column-gap: 16px; row-gap: 6px; align-items: baseline; }
+.readout dt { color: var(--muted); font-size: 13px; }
+.readout dd { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.readout .big { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 34px; font-weight: 600; line-height: 1.1; }
+.readout .unit { color: var(--muted); font-size: 13px; }
+.readout .now .big { color: var(--now); }
+.readout .tgt .big { color: var(--target); }
+.readout .tgt.over .big { color: var(--danger); }
+.status { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; }
+.pill {
+  flex: none; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px;
+  border: 1px solid currentColor; white-space: nowrap; margin-top: 1px;
+}
+.status.ok .pill { color: var(--ok); }
+.status.warn .pill { color: var(--warn); }
+.status.danger .pill { color: var(--danger); }
+.status.info .pill { color: var(--now); }
+.status.none .pill { color: var(--muted); }
+
+.controls { display: flex; flex-direction: column; gap: 16px; border-top: 1px solid var(--line); padding-top: 18px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.field-head label, .field-head .lbl { font-size: 13px; color: var(--muted); }
+.field-head output { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-weight: 600; font-size: 16px; }
+.gears { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.gears button {
+  font-family: var(--font-num); font-size: 18px; font-weight: 600; height: 44px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+}
+.gears button:hover { border-color: var(--muted); }
+.gears button[aria-pressed="true"] { background: var(--now); border-color: var(--now); color: var(--bg); }
+.gears.to button[aria-pressed="true"] { background: var(--target); border-color: var(--target); }
+.gear-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.slide-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 8px; align-items: center; }
+.slide-row button {
+  height: 44px; font-family: var(--font-num); font-size: 15px; font-weight: 600;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+}
+input[type="range"] { width: 100%; accent-color: var(--now); height: 28px; margin: 0; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--now); outline-offset: 2px; }
+
+/* ---------- ladder ---------- */
+.ladder { display: flex; flex-direction: column; gap: 8px; }
+.rung { display: grid; grid-template-columns: 2.8rem minmax(0, 1fr) 6.6rem; gap: 12px; align-items: center; }
+.rung .g { font-family: var(--font-num); font-weight: 600; font-size: 16px; }
+.rung .bar {
+  height: 14px; border-radius: 3px; overflow: hidden;
+  background: linear-gradient(to right, var(--track) 0 var(--rl, 85%), color-mix(in srgb, var(--danger) 30%, var(--track)) var(--rl, 85%) 100%);
+}
+.rung .fill { height: 100%; background: var(--muted); width: 0; transition: width .28s cubic-bezier(.2,.8,.3,1); }
+.rung.from .fill { background: var(--now); }
+.rung.to .fill { background: var(--target); }
+.rung.over .fill { background: var(--danger); }
+.rung .v { text-align: right; line-height: 1.25; }
+.rung .v b { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-weight: 600; font-size: 16px; display: block; }
+.rung .v small { color: var(--muted); font-size: 11.5px; }
+.rung.over .v b { color: var(--danger); }
+.rung.from .g { color: var(--now); }
+.rung.to .g { color: var(--target); }
+
+/* ---------- tables ---------- */
+.ref { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px; align-items: start; }
+.ref > div { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 15px; }
+th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+thead th { font-family: var(--font-body); font-size: 12px; font-weight: 500; color: var(--muted); }
+tbody th { font-weight: 600; text-align: left; }
+#matrix td { padding: 3px; border-bottom: none; }
+#matrix th { border-bottom: none; }
+#matrix button {
+  width: 100%; height: 40px; font: inherit; font-weight: 600; cursor: pointer;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px;
+}
+#matrix button:hover { border-color: var(--muted); }
+#matrix button[aria-pressed="true"] { background: var(--target); border-color: var(--target); color: var(--bg); }
+#speedTable td.over { color: var(--muted); }
+#speedTable tr.near th, #speedTable tr.near td { background: color-mix(in srgb, var(--now) 12%, transparent); }
+#speedTable td.c-from { color: var(--now); font-weight: 600; }
+#speedTable td.c-to { color: var(--target); font-weight: 600; }
+
+/* ---------- steps & setup ---------- */
+ol.steps { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 6px; max-width: 64ch; }
+details { border-top: 1px solid var(--line); padding-top: 16px; }
+summary { cursor: pointer; font-size: 18px; font-weight: 600; }
+.setup { display: flex; flex-direction: column; gap: 22px; padding-top: 16px; }
+.setup h3 { font-size: 14px; font-weight: 600; }
+.setup .grp { display: flex; flex-direction: column; gap: 10px; }
+.inputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+.inputs label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.inputs input, .inputs select {
+  font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 16px; height: 40px; padding: 0 10px; width: 100%;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px;
+}
+.inputs input[aria-invalid="true"] { border-color: var(--danger); }
+.btn {
+  align-self: flex-start; height: 40px; padding: 0 16px; font: inherit; font-weight: 500; cursor: pointer;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px;
+}
+.btn.primary { background: var(--now); border-color: var(--now); color: var(--bg); }
+.row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.note { color: var(--muted); font-size: 13px; max-width: 64ch; }
+
+/* ---------- mode tabs ---------- */
+.head-row { margin-top: 14px; }
+.tabs { display: inline-flex; align-self: flex-start; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.tabs button { height: 40px; padding: 0 16px; font: inherit; font-weight: 500; background: transparent; color: var(--muted); border: 0; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--ink); color: var(--bg); }
+
+/* ---------- practice ---------- */
+.stack { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.hud { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.hud-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hud .big { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 38px; font-weight: 600; line-height: 1.05; }
+.hud .unit { color: var(--muted); font-size: 12.5px; }
+.hud .rpm .big { color: var(--now); }
+.p-target { font-size: 14px; font-weight: 500; color: var(--target); min-height: 1.6em; }
+.p-target.over { color: var(--danger); }
+.pedals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.pedal {
+  height: 68px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font: inherit; font-size: 13px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px;
+  cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.pedal { position: relative; overflow: hidden; }
+.pedal::after { content: ""; position: absolute; left: 0; bottom: 0; height: 4px; width: var(--fill, 0%); background: var(--now); }
+.pedal.on::after { background: var(--bg); }
+.pedal kbd { font-family: var(--font-num); font-size: 20px; font-weight: 700; line-height: 1; }
+.pedal.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.pedal[data-pedal="brake"].on { background: var(--danger); border-color: var(--danger); }
+.pedal[data-pedal="gas"].on { background: var(--ok); border-color: var(--ok); }
+.check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.check[hidden] { display: none; }
+.check input { width: 18px; height: 18px; accent-color: var(--now); margin: 0; }
+.btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.log li { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.log .shift { font-family: var(--font-num); font-weight: 600; font-size: 16px; min-width: 4.4rem; }
+.log .grade { font-weight: 600; min-width: 4.6rem; }
+.log .g-ok { color: var(--ok); }
+.log .g-info { color: var(--now); }
+.log .g-warn { color: var(--warn); }
+.log .g-danger { color: var(--danger); }
+.log .meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+#pGears { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.pedal, #pGears button, #startBtn {
+  touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.delta.hit { fill: var(--ok); }
+#dial.live .needle, #dial.live .mark { transition: none; }
+#dial.jolt { animation: jolt .32s ease-out; }
+@keyframes jolt {
+  0% { transform: translateX(var(--j, 0px)); }
+  35% { transform: translateX(calc(var(--j, 0px) * -0.5)); }
+  100% { transform: none; }
+}
+
+@media (max-width: 760px) {
+  .bench, .ref { grid-template-columns: minmax(0, 1fr); }
+  .hud .big { font-size: 32px; }
+  /* phone practice view: keep the tach and the pedals on one screen */
+  body[data-view="practice"] .legend { display: none; }
+  body[data-view="practice"] #dial { max-width: 250px; }
+  body[data-view="practice"] .bench, body[data-view="practice"] .stack { gap: 14px; }
+  body[data-view="practice"] .controls { gap: 12px; padding-top: 14px; }
+  .gear-pair { grid-template-columns: minmax(0, 1fr); }
+  .readout .big { font-size: 30px; }
+  .wrap { gap: 32px; padding-block: 20px 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .needle, .mark, .rung .fill { transition: none; }
+  #dial.jolt { animation: none; }
+}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1 id="pageTitle">아반떼 N 레브매치</h1>
+    <p class="sub" id="specLine"></p>
+    <div class="row head-row">
+      <div class="tabs" role="group" aria-label="차종" id="carTabs">
+        <button type="button" data-car="n" aria-selected="true" aria-label="아반떼 N">N</button>
+        <button type="button" data-car="ad" aria-selected="false" aria-label="아반떼 스포츠 AD">AD 스포츠</button>
+      </div>
+      <div class="tabs" role="tablist" aria-label="모드">
+        <button type="button" role="tab" id="tabPractice" data-tab="practice" aria-selected="true">연습</button>
+        <button type="button" role="tab" id="tabCalc" data-tab="calc" aria-selected="false">계산</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="bench" aria-label="레브매칭 계기">
+    <div class="dial-col">
+      <svg id="dial" viewBox="0 0 320 280" role="img" aria-labelledby="dialDesc">
+        <desc id="dialDesc"></desc>
+        <g id="dialScale"></g>
+        <path id="blipArc" class="blip-arc" d=""></path>
+        <g transform="translate(160 160)">
+          <g id="targetMark" class="mark"><path d="M140 0L156 -8V8Z"></path></g>
+          <g id="needle" class="needle"><path d="M-20 -3.5L106 -1.2V1.2L-20 3.5Z"></path></g>
+          <circle r="9" class="hub"></circle>
+        </g>
+        <text id="deltaText" x="160" y="227" class="delta" text-anchor="middle"></text>
+        <text id="deltaLabel" x="160" y="246" class="delta-label" text-anchor="middle"></text>
+      </svg>
+      <div class="legend">
+        <span><i class="sw"></i>바늘: 지금 회전수</span>
+        <span><i class="sw t"></i>삼각형·호: 목표와 블립 구간</span>
+        <span><i class="sw r"></i>레드라인</span>
+        <span>눈금 ×1000 rpm</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="stack" data-mode="practice">
+        <div class="hud">
+          <div class="hud-cell"><span class="big" id="pSpeed"></span><span class="unit">km/h</span></div>
+          <div class="hud-cell"><span class="big" id="pGear"></span><span class="unit" id="pGearUnit"></span></div>
+          <div class="hud-cell rpm"><span class="big" id="pRpm"></span><span class="unit">rpm</span></div>
+        </div>
+        <p class="p-target" id="pTarget"></p>
+        <div class="status" id="pResult" role="status"><span class="pill" id="pResultPill"></span><span id="pResultText"></span></div>
+        <div class="controls">
+          <div class="field">
+            <div class="field-head"><span class="lbl">기어: Space를 밟은 채 숫자 1~6, 0은 중립</span></div>
+            <div class="gears" id="pGears" role="group" aria-label="기어"></div>
+          </div>
+          <div class="pedals">
+            <button type="button" class="pedal" data-pedal="clutch"><kbd>Space</kbd>클러치</button>
+            <button type="button" class="pedal" data-pedal="brake"><kbd>J</kbd>브레이크</button>
+            <button type="button" class="pedal" data-pedal="gas"><kbd>K</kbd>엑셀</button>
+          </div>
+          <button type="button" class="btn primary" id="startBtn" hidden>시동 걸기 (Enter)</button>
+          <div class="field">
+            <div class="field-head"><span class="lbl">시작 조건 (R 키: 같은 조건으로 다시)</span></div>
+            <div class="row" id="presets">
+              <button type="button" class="btn" data-g="3" data-v="80">3단 80</button>
+              <button type="button" class="btn" data-g="4" data-v="120">4단 120</button>
+              <button type="button" class="btn" data-g="5" data-v="160">5단 160</button>
+              <button type="button" class="btn" data-g="0" data-v="0">정지 (N)</button>
+            </div>
+          </div>
+          <div class="field" id="phoneBox" hidden>
+            <div class="field-head"><span class="lbl">폰 게이지 앱으로 보내기 (PC 시뮬레이터)</span><output id="phoneStat"></output></div>
+            <div class="row">
+              <button type="button" class="btn" id="phoneSend" aria-pressed="true">페달 값 보내는 중</button>
+              <button type="button" class="btn" id="autoBtn" aria-pressed="false">자동 테스트 켜기</button>
+            </div>
+            <div class="stack" id="autoBox" hidden style="gap:10px">
+              <p class="note">자동 테스트 중에는 이 페이지의 페달 대신 시뮬레이터가 값을 만듭니다. 끄면 다시 페달로 돌아옵니다.</p>
+              <div class="row">
+                <button type="button" class="btn primary" id="autoDown">다운시프트 실행</button>
+                <button type="button" class="btn" id="autoRed">레드존 스윕</button>
+              </div>
+              <div class="field">
+                <div class="field-head"><label for="autoErr">블리핑 오차 (음수 = 부족)</label><output id="autoErrOut" for="autoErr"></output></div>
+                <input type="range" id="autoErr" min="-600" max="600" step="10" value="-180">
+              </div>
+            </div>
+          </div>
+          <div class="row">
+            <button type="button" class="btn" id="soundBtn" aria-pressed="false">엔진음 켜기</button>
+            <label class="check" for="holdSpeed"><input type="checkbox" id="holdSpeed">페달을 떼면 속도 유지</label>
+            <label class="check" for="hideHints"><input type="checkbox" id="hideHints">목표 힌트 숨기기</label>
+            <label class="check" for="turboSound" id="turboWrap"><input type="checkbox" id="turboSound">흡기·터보 소리</label>
+          </div>
+          <div class="field">
+            <div class="field-head"><label for="volume">소리 크기</label><output id="volOut" for="volume"></output></div>
+            <input type="range" id="volume" min="0" max="100" step="5">
+          </div>
+          <p class="note">폰에서 엔진음이 안 들리면 무음 모드를 끄고 미디어 볼륨을 올려 보세요. 폰 스피커는 저음이 약해 이어폰에서 더 잘 들립니다.</p>
+          <div class="field">
+            <div class="field-head"><label for="gasRate">엑셀 세기</label><output id="gasOut" for="gasRate"></output></div>
+            <input type="range" id="gasRate" min="0.3" max="2" step="0.1">
+          </div>
+          <div class="field">
+            <div class="field-head"><label for="brakeRate">브레이크 세기</label><output id="brakeOut" for="brakeRate"></output></div>
+            <input type="range" id="brakeRate" min="0.3" max="2" step="0.1">
+          </div>
+          <div class="field">
+            <div class="field-head"><label for="fallRate">엑셀을 뗀 뒤 회전수가 떨어지는 속도</label><output id="fallOut" for="fallRate"></output></div>
+            <input type="range" id="fallRate" min="0.3" max="2" step="0.1">
+          </div>
+          <div class="field">
+            <div class="field-head"><span class="lbl">컨트롤러(아날로그) 입력</span></div>
+            <p class="note" id="padStatus"></p>
+            <div class="row">
+              <button type="button" class="btn" data-learn="clutch" aria-pressed="false">클러치 지정</button>
+              <button type="button" class="btn" data-learn="brake" aria-pressed="false">브레이크 지정</button>
+              <button type="button" class="btn" data-learn="gas" aria-pressed="false">엑셀 지정</button>
+              <button type="button" class="btn" id="padClear">지정 지우기</button>
+            </div>
+            <p class="note">아날로그 키보드는 컨트롤러 모드를 켜고 페달로 쓸 키를 트리거나 스틱 축에 배정한 뒤, 위 버튼을 누르고 그 키를 끝까지 눌러 지정하세요. 누른 깊이가 그대로 페달 깊이가 됩니다. 클러치는 70% 넘게 밟아야 기어가 들어가고, 30~70% 구간이 반클러치입니다.</p>
+          </div>
+          <p class="note" id="focusHint"></p>
+        </div>
+      </div>
+      <div class="stack" data-mode="calc">
+      <dl class="readout">
+        <dt>지금 <span id="roFromGear"></span></dt>
+        <dd class="now"><span class="big" id="roNow"></span><span class="unit">rpm</span></dd>
+        <dt>목표 <span id="roToGear"></span></dt>
+        <dd class="tgt" id="roTgtRow"><span class="big" id="roTgt"></span><span class="unit" id="roTgtUnit"></span></dd>
+        <dt id="roDeltaLbl">블립</dt>
+        <dd><span class="big" id="roDelta"></span><span class="unit" id="roDeltaUnit"></span></dd>
+      </dl>
+      <div class="status" id="status" role="status"><span class="pill" id="statusPill"></span><span id="statusText"></span></div>
+
+      <div class="controls">
+        <div class="gear-pair">
+          <div class="field">
+            <div class="field-head"><span class="lbl">현재 단</span></div>
+            <div class="gears from" id="fromGears" role="group" aria-label="현재 단"></div>
+          </div>
+          <div class="field">
+            <div class="field-head"><span class="lbl">넣을 단</span></div>
+            <div class="gears to" id="toGears" role="group" aria-label="넣을 단"></div>
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-head"><label for="speed">속도</label><output id="speedOut" for="speed"></output></div>
+          <div class="slide-row">
+            <button type="button" id="speedDown" aria-label="속도 5km/h 내리기">−5</button>
+            <input type="range" id="speed" min="5" max="260" step="1">
+            <button type="button" id="speedUp" aria-label="속도 5km/h 올리기">+5</button>
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-head"><label for="rpmIn">현재 단 회전수로 맞추기</label><output id="rpmOut" for="rpmIn"></output></div>
+          <input type="range" id="rpmIn" min="800" max="6800" step="50">
+        </div>
+      </div>
+      </div>
+    </div>
+  </section>
+
+  <section data-mode="practice">
+    <h2>변속 기록</h2>
+    <p class="sub" id="tally"></p>
+    <ol class="log" id="shiftLog"></ol>
+    <p class="note">클러치를 떼는 순간의 엔진 회전수와, 그 속도에서 넣은 단이 요구하는 회전수의 차이로 판정합니다. ±150rpm 이내는 완벽, ±400rpm 이내는 좋음입니다. 브레이크를 밟은 채 블립하면 힐앤토로 기록됩니다. 엔진 반응 속도는 실제 차와 다르니 손가락 타이밍보다 목표 바늘 위치와 순서를 익히는 데 쓰세요.</p>
+    <p class="note">정지에서 출발할 때는 1단에 넣고 K로 2,500rpm쯤 올린 채 Space를 떼세요. 회전수가 모자라거나, 기어가 물린 채로 멈추거나, 속도에 비해 너무 높은 단에 넣으면 시동이 꺼집니다. 꺼지면 Space를 밟거나 N(0 키)에 놓고 Enter로 다시 겁니다. 굴러가는 중이라면 낮은 단에 넣고 Space를 떼서 밀어걸 수도 있습니다.</p>
+  </section>
+
+  <section data-mode="calc">
+    <h2>이 속도에서 단별 회전수</h2>
+    <p class="lead">같은 속도라도 단마다 엔진 회전수가 다릅니다. 클러치를 붙이는 순간의 속도에서 넣을 단의 값이 블립 목표입니다.</p>
+    <div class="ladder" id="ladder"></div>
+  </section>
+
+  <section class="ref" data-mode="calc">
+    <div>
+      <h2>다운시프트 배수</h2>
+      <p class="lead">속도와 상관없이 항상 같은 비율입니다. 3단→2단은 언제나 지금 회전수의 약 1.5배. 칸을 누르면 위 계기에 반영됩니다.</p>
+      <div class="scroll"><table id="matrix"></table></div>
+    </div>
+    <div>
+      <h2>속도별 회전수 표</h2>
+      <p class="lead">레드라인을 넘는 칸은 —로 표시합니다. 그 속도에서는 해당 단에 넣으면 안 됩니다.</p>
+      <div class="scroll"><table id="speedTable"></table></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>힐앤토 연습 순서</h2>
+    <ol class="steps">
+      <li id="revStep">스티어링 휠의 REV 버튼으로 차의 자동 레브매칭을 끕니다. 켜져 있으면 차가 대신 블립합니다.</li>
+      <li>먼저 브레이크 없이 정속으로 달리면서 클러치 → 블립 → 변속 → 연결만 반복해 목표 바늘 위치를 익힙니다.</li>
+      <li>익숙해지면 오른발 앞꿈치로 브레이크를 밟은 채, 발 오른쪽 날이나 뒤꿈치로 가속 페달을 짧게 쳐서 같은 목표까지 올립니다.</li>
+      <li>바늘이 목표 근처일 때 클러치를 뗍니다. 차가 앞뒤로 울컥하지 않으면 맞은 것입니다. 앞으로 쏠리면 블립 부족, 튀어나가면 과다입니다.</li>
+    </ol>
+    <p class="note">제동 중에는 속도가 계속 떨어지므로, 블립 목표는 감속을 시작할 때가 아니라 클러치를 붙이는 순간의 속도로 잡습니다. 이 페이지는 차와 연결되어 있지 않으니 타기 전에 숫자를 익히는 용도로 쓰세요.</p>
+  </section>
+
+  <details id="setupBox">
+    <summary>내 차 제원 맞추기</summary>
+    <div class="setup">
+      <div class="grp">
+        <h3>기어비</h3>
+        <div class="inputs">
+          <label>1단<input id="g1" inputmode="decimal"></label>
+          <label>2단<input id="g2" inputmode="decimal"></label>
+          <label>3단<input id="g3" inputmode="decimal"></label>
+          <label>4단<input id="g4" inputmode="decimal"></label>
+          <label>5단<input id="g5" inputmode="decimal"></label>
+          <label>6단<input id="g6" inputmode="decimal"></label>
+          <label>종감속 (1·2단)<input id="fdLow" inputmode="decimal"></label>
+          <label>종감속 (3~6단)<input id="fdHigh" inputmode="decimal"></label>
+        </div>
+      </div>
+      <div class="grp">
+        <h3>타이어와 레드라인</h3>
+        <div class="inputs">
+          <label>단면폭 (mm)<input id="tw" inputmode="numeric"></label>
+          <label>편평비 (%)<input id="ta" inputmode="numeric"></label>
+          <label>림 (인치)<input id="rim" inputmode="decimal"></label>
+          <label>레드라인 (rpm)<input id="redline" inputmode="numeric"></label>
+        </div>
+        <p class="note" id="circNote"></p>
+      </div>
+      <div class="grp">
+        <h3>실측으로 보정</h3>
+        <p class="note">타이어 마모와 공기압에 따라 계산값과 실제 계기판이 몇 % 어긋납니다. 정속 주행 중 단, 속도, 계기판 회전수를 한 번 적어 와서 넣으면 그 값에 맞춰 보정합니다. 계기판 속도는 실제보다 조금 높게 나오므로 GPS 속도를 쓰면 더 정확합니다.</p>
+        <div class="inputs">
+          <label>단<select id="calGear"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option selected>6</option></select></label>
+          <label>속도 (km/h)<input id="calSpeed" inputmode="decimal" value="100"></label>
+          <label>계기판 rpm<input id="calRpm" inputmode="numeric" placeholder="예: 2250"></label>
+        </div>
+        <div class="row">
+          <button type="button" class="btn primary" id="calApply">보정 적용</button>
+          <span class="note" id="calMsg" role="status"></span>
+        </div>
+      </div>
+      <button type="button" class="btn" id="resetBtn">순정값으로 되돌리기</button>
+    </div>
+  </details>
+</div>
+
+<script>
+(() => {
+  const CARS = {
+    n: {    // Avante N (CN7 N) 2.0T 6MT: two final drives
+      name: '아반떼 N',
+      gears: [3.083, 1.931, 1.696, 1.276, 1.027, 0.854],
+      fdLow: 4.154,   // 1st, 2nd (and reverse)
+      fdHigh: 3.176,  // 3rd–6th
+      tw: 245, ta: 35, rim: 19,
+      roll: 0.97,     // loaded rolling circumference vs. unloaded
+      redline: 6800
+    },
+    ad: {   // Avante Sport (AD) 1.6 T-GDi 6MT: one final drive
+      name: '아반떼 스포츠 (AD)',
+      gears: [3.308, 1.962, 1.294, 0.976, 0.778, 0.633],
+      fdLow: 4.467, fdHigh: 4.467,
+      tw: 225, ta: 40, rim: 18,
+      roll: 0.97,
+      redline: 6500
+    }
+  };
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const KEY = 'revmatch-cn7n-v1';
+  const MAXRPM = 8000, CX = 160, CY = 160, A0 = 135, SWEEP = 270;
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const $ = id => document.getElementById(id);
+
+  let car = 'n';
+  const cfgs = { n: clone(CARS.n), ad: clone(CARS.ad) };
+  let cfg = cfgs.n;
+  let state = { speed: 70, from: 3, to: 2, fall: 1, gas: 1, brake: 0.4 };
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    const okCfg = c => c && Array.isArray(c.gears) && c.gears.length === 6;
+    if (saved && okCfg(saved.cfg)) cfgs.n = Object.assign({}, CARS.n, saved.cfg);      // save from before the car picker
+    if (saved && saved.cfgs) for (const k in CARS) if (okCfg(saved.cfgs[k])) cfgs[k] = Object.assign({}, CARS[k], saved.cfgs[k]);
+    if (saved && CARS[saved.car]) car = saved.car;
+    if (saved && saved.state) state = Object.assign(state, saved.state);
+  } catch (e) {}
+  cfg = cfgs[car];
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ car, cfgs, state })); } catch (e) {} };
+
+  // ---- drivetrain math ----
+  const overall = g => cfg.gears[g - 1] * (g <= 2 ? cfg.fdLow : cfg.fdHigh);
+  const diameterM = () => (cfg.rim * 25.4 + 2 * cfg.tw * cfg.ta / 100) / 1000;
+  const circM = () => Math.PI * diameterM() * cfg.roll;
+  const perKmh = g => 1000 / 60 / circM() * overall(g);      // engine rpm per km/h in gear g
+  const rpmAt = (g, v) => v * perKmh(g);
+  const maxSpeed = g => cfg.redline / perKmh(g);
+
+  const r10 = n => Math.round(n / 10) * 10;
+  const fmt = n => r10(n).toLocaleString('ko-KR');
+  const needleTxt = n => (n / 1000).toFixed(1);
+
+  // ---- dial geometry ----
+  const ang = rpm => A0 + SWEEP * Math.min(Math.max(rpm, 0), MAXRPM) / MAXRPM;
+  const pt = (r, a) => { const t = a * Math.PI / 180; return [CX + r * Math.cos(t), CY + r * Math.sin(t)]; };
+  const arc = (r, a0, a1) => {
+    if (a1 < a0) { const t = a0; a0 = a1; a1 = t; }
+    if (a1 - a0 < 0.05) return '';
+    const p0 = pt(r, a0), p1 = pt(r, a1);
+    return 'M' + p0[0].toFixed(2) + ' ' + p0[1].toFixed(2) + 'A' + r + ' ' + r + ' 0 ' + (a1 - a0 > 180 ? 1 : 0) + ' 1 ' + p1[0].toFixed(2) + ' ' + p1[1].toFixed(2);
+  };
+  const svg = (name, attrs, parent) => {
+    const e = document.createElementNS(SVGNS, name);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+
+  function buildScale() {
+    const g = $('dialScale');
+    g.textContent = '';
+    svg('path', { class: 'd-track', d: arc(134, ang(0), ang(MAXRPM)) }, g);
+    svg('path', { class: 'd-red', d: arc(134, ang(Math.min(cfg.redline, MAXRPM)), ang(MAXRPM)) }, g);
+    for (let rpm = 0; rpm <= MAXRPM; rpm += 500) {
+      const major = rpm % 1000 === 0, a = ang(rpm);
+      const p0 = pt(major ? 112 : 119, a), p1 = pt(127, a);
+      svg('line', { class: 'd-tick' + (major ? '' : ' minor'), x1: p0[0].toFixed(2), y1: p0[1].toFixed(2), x2: p1[0].toFixed(2), y2: p1[1].toFixed(2) }, g);
+      if (major) {
+        const p = pt(96, a);
+        const t = svg('text', { class: 'd-numeral' + (rpm >= cfg.redline ? ' red' : ''), x: p[0].toFixed(2), y: (p[1] + 6.5).toFixed(2), 'text-anchor': 'middle' }, g);
+        t.textContent = String(rpm / 1000);
+      }
+    }
+  }
+
+  // ---- static builders ----
+  function buildGearButtons(id, key) {
+    const box = $(id);
+    box.textContent = '';
+    for (let g = 1; g <= 6; g++) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = String(g); b.dataset.g = g;
+      b.setAttribute('aria-label', g + '단');
+      b.addEventListener('click', () => {
+        if (key === 'from') {
+          state.from = g;
+          state.to = g > 1 ? g - 1 : 2;
+        } else state.to = g;
+        render(); save();
+      });
+      box.appendChild(b);
+    }
+  }
+
+  function buildLadder() {
+    const box = $('ladder');
+    box.textContent = '';
+    for (let g = 1; g <= 6; g++) {
+      const row = document.createElement('div'); row.className = 'rung'; row.dataset.g = g;
+      const lab = document.createElement('span'); lab.className = 'g'; lab.textContent = g + '단';
+      const bar = document.createElement('div'); bar.className = 'bar';
+      const fill = document.createElement('div'); fill.className = 'fill'; bar.appendChild(fill);
+      const v = document.createElement('div'); v.className = 'v';
+      v.appendChild(document.createElement('b')); v.appendChild(document.createElement('small'));
+      row.append(lab, bar, v);
+      box.appendChild(row);
+    }
+  }
+
+  function buildMatrix() {
+    const t = $('matrix');
+    t.textContent = '';
+    const thead = t.createTHead().insertRow();
+    const corner = document.createElement('th'); corner.textContent = '현재 ↓  넣을 단 →'; corner.style.textAlign = 'left'; thead.appendChild(corner);
+    for (let to = 1; to <= 5; to++) { const th = document.createElement('th'); th.textContent = to + '단'; th.style.textAlign = 'center'; thead.appendChild(th); }
+    const body = t.createTBody();
+    for (let from = 2; from <= 6; from++) {
+      const tr = body.insertRow();
+      const th = document.createElement('th'); th.textContent = from + '단'; tr.appendChild(th);
+      for (let to = 1; to <= 5; to++) {
+        const td = tr.insertCell();
+        if (to < from) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.dataset.from = from; b.dataset.to = to;
+          b.textContent = '×' + (overall(to) / overall(from)).toFixed(2);
+          b.setAttribute('aria-label', from + '단에서 ' + to + '단, 회전수 ' + (overall(to) / overall(from)).toFixed(2) + '배');
+          b.addEventListener('click', () => { state.from = from; state.to = to; render(); save(); });
+          td.appendChild(b);
+        }
+      }
+    }
+  }
+
+  function buildSpeedTable() {
+    const t = $('speedTable');
+    t.textContent = '';
+    const hr = t.createTHead().insertRow();
+    ['km/h', '1단', '2단', '3단', '4단', '5단', '6단'].forEach((s, i) => {
+      const th = document.createElement('th'); th.textContent = s; if (i === 0) th.style.textAlign = 'left'; hr.appendChild(th);
+    });
+    const body = t.createTBody();
+    for (let v = 20; v <= 200; v += 10) {
+      const tr = body.insertRow(); tr.dataset.v = v;
+      const th = document.createElement('th'); th.textContent = String(v); tr.appendChild(th);
+      for (let g = 1; g <= 6; g++) {
+        const td = tr.insertCell(); td.dataset.g = g;
+        const r = rpmAt(g, v);
+        if (r > cfg.redline) { td.textContent = '—'; td.className = 'over'; }
+        else td.textContent = fmt(r);
+      }
+    }
+  }
+
+  function fillSetup() {
+    for (let i = 1; i <= 6; i++) $('g' + i).value = cfg.gears[i - 1];
+    ['fdLow', 'fdHigh', 'tw', 'ta', 'rim', 'redline'].forEach(k => { $(k).value = cfg[k]; $(k).removeAttribute('aria-invalid'); });
+    for (let i = 1; i <= 6; i++) $('g' + i).removeAttribute('aria-invalid');
+  }
+
+  function rebuildAll() {
+    buildScale(); buildMatrix(); buildSpeedTable();
+    $('rpmIn').max = cfg.redline;
+    $('pageTitle').textContent = CARS[car].name + ' 레브매치';
+    document.querySelectorAll('#carTabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.car === car)));
+    $('revStep').hidden = car !== 'n';
+    $('turboWrap').hidden = !SOUND[car].turbo;      // the intake/turbo layer is only voiced for the AD      // only the N has built-in rev matching to switch off
+    $('specLine').textContent = '6단 수동 · ' + cfg.tw + '/' + cfg.ta + 'R' + cfg.rim + ' · 레드라인 ' + cfg.redline.toLocaleString('ko-KR') + ' rpm 기준';
+    $('circNote').textContent = '계산에 쓰는 타이어 구름 둘레 ' + Math.round(circM() * 1000).toLocaleString('ko-KR') + ' mm (무부하 둘레 × ' + cfg.roll.toFixed(3) + ')';
+    render();
+  }
+
+  // ---- live render ----
+  function render() {
+    const { speed, from, to } = state;
+    const now = rpmAt(from, speed), tgt = rpmAt(to, speed);
+    const down = to < from, up = to > from, same = to === from;
+    const over = tgt > cfg.redline, nowOver = now > cfg.redline + 1;
+    const delta = tgt - now;
+
+    // dial
+    $('needle').style.transform = 'rotate(' + ang(now).toFixed(2) + 'deg)';
+    const mark = $('targetMark');
+    mark.style.transform = 'rotate(' + ang(tgt).toFixed(2) + 'deg)';
+    mark.classList.toggle('over', over);
+    mark.style.visibility = same ? 'hidden' : 'visible';
+    const blip = $('blipArc');
+    blip.setAttribute('d', same ? '' : arc(134, ang(now), ang(tgt)));
+    blip.classList.toggle('up', up);
+    const dt = $('deltaText');
+    dt.textContent = same ? '' : (delta > 0 ? '+' : '−') + fmt(Math.abs(delta));
+    dt.setAttribute('class', 'delta' + (up ? ' up' : '') + (over ? ' over' : ''));
+    $('deltaLabel').textContent = same ? '' : down ? 'rpm 블립' : 'rpm 하강';
+    $('dialDesc').textContent = from + '단 ' + speed + 'km/h에서 ' + fmt(now) + 'rpm. ' + to + '단 목표 ' + fmt(tgt) + 'rpm.';
+
+    // readout
+    $('roFromGear').textContent = from + '단';
+    $('roToGear').textContent = to + '단';
+    $('roNow').textContent = fmt(now);
+    $('roTgt').textContent = same ? '—' : fmt(tgt);
+    $('roTgtUnit').textContent = same ? '' : 'rpm · 바늘 ' + needleTxt(tgt);
+    $('roTgtRow').classList.toggle('over', over);
+    $('roDeltaLbl').textContent = up ? '하강' : '블립';
+    $('roDelta').textContent = same ? '—' : (delta > 0 ? '+' : '−') + fmt(Math.abs(delta));
+    $('roDeltaUnit').textContent = same ? '' : 'rpm · 지금의 ' + (overall(to) / overall(from)).toFixed(2) + '배';
+
+    // status
+    let cls, pill, text;
+    if (same) { cls = 'none'; pill = '대기'; text = '현재 단과 넣을 단을 다르게 고르세요.'; }
+    else if (nowOver) { cls = 'danger'; pill = '속도 확인'; text = from + '단은 ' + Math.floor(maxSpeed(from)) + 'km/h에서 레드라인입니다. 속도나 현재 단을 다시 고르세요.'; }
+    else if (down && over) { cls = 'danger'; pill = '과회전'; text = speed + 'km/h에서 ' + to + '단은 ' + fmt(tgt) + 'rpm으로 레드라인을 넘습니다. ' + Math.floor(maxSpeed(to)) + 'km/h 아래로 줄인 뒤 넣으세요.'; }
+    else if (down && tgt > cfg.redline - 500) { cls = 'warn'; pill = '레드라인 근접'; text = '들어가긴 하지만 레드라인까지 여유가 500rpm도 안 됩니다. 조금 더 감속한 뒤 넣는 편이 안전합니다.'; }
+    else if (down) { cls = 'ok'; pill = '매칭 가능'; text = '클러치를 밟고 바늘을 ' + needleTxt(now) + '에서 ' + needleTxt(tgt) + '까지 올린 뒤 연결하면 충격 없이 붙습니다.'; }
+    else { cls = 'info'; pill = '업시프트'; text = '블립 없이, 회전수가 ' + fmt(tgt) + 'rpm(바늘 ' + needleTxt(tgt) + ')까지 떨어질 때 연결하면 맞습니다.'; }
+    $('status').className = 'status ' + cls;
+    $('statusPill').textContent = pill;
+    $('statusText').textContent = text;
+
+    // controls
+    document.querySelectorAll('#fromGears button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.g === from)));
+    document.querySelectorAll('#toGears button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.g === to)));
+    $('speed').value = speed;
+    $('speedOut').textContent = speed + ' km/h';
+    $('rpmIn').value = Math.min(Math.max(now, 800), cfg.redline);
+    $('rpmOut').textContent = from + '단 ' + fmt(now) + ' rpm';
+
+    // ladder
+    document.querySelectorAll('#ladder .rung').forEach(row => {
+      const g = +row.dataset.g, r = rpmAt(g, speed), o = r > cfg.redline;
+      row.className = 'rung' + (g === from ? ' from' : '') + (g === to && !same ? ' to' : '') + (o ? ' over' : '');
+      row.querySelector('.bar').style.setProperty('--rl', (cfg.redline / MAXRPM * 100).toFixed(1) + '%');
+      row.querySelector('.fill').style.width = (Math.min(r, MAXRPM) / MAXRPM * 100).toFixed(1) + '%';
+      row.querySelector('b').textContent = o ? '과회전' : fmt(r) + ' rpm';
+      row.querySelector('small').textContent = '레드라인 ' + Math.floor(maxSpeed(g)) + ' km/h';
+    });
+
+    // tables
+    document.querySelectorAll('#matrix button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.from === from && +b.dataset.to === to)));
+    const near = Math.min(200, Math.max(20, Math.round(speed / 10) * 10));
+    document.querySelectorAll('#speedTable tbody tr').forEach(tr => {
+      tr.classList.toggle('near', +tr.dataset.v === near);
+      tr.querySelectorAll('td').forEach(td => {
+        const g = +td.dataset.g, o = td.classList.contains('over');
+        td.className = (o ? 'over' : '') + (g === from ? ' c-from' : '') + (g === to && !same ? ' c-to' : '');
+      });
+    });
+
+    if (mode === 'practice') drawPractice();
+  }
+
+  // ---- practice mode: 1–6 gears, Space clutch, J brake, K throttle ----
+  const IDLE = 800;
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  let mode = 'practice';
+  let hold = false;
+  let lastPreset = [4, 120];
+  const sim = {
+    v: 120, gear: 4, rpm: 0, th: 0, br: 0,
+    keys: { clutch: false, brake: false, gas: false },
+    gearIn: 4, heel: false, running: false, last: 0,
+    stalled: false, crank: 0, locked: true, bite: 1,
+    ped: { clutch: 0, brake: 0, gas: 0 }, analogClutch: false,
+    boost: 0,     // 0–1, only drives the turbo sound
+    cut: false, cutT: 0   // fuel cut at the rev limiter, and the timer that pulses it when locked in gear
+  };
+  const tally = { ok: 0, info: 0, miss: 0, stall: 0 };
+  const logRows = [];
+  const pedalEls = {};
+
+  function setResult(cls, pill, text) {
+    $('pResult').className = 'status ' + cls;
+    $('pResultPill').textContent = pill;
+    $('pResultText').textContent = text;
+  }
+
+  function drawPractice() {
+    const free = sim.keys.clutch;
+    const tg = free ? sim.gear : sim.gear - 1;      // gear the target mark points at
+    const has = tg >= 1;
+    const tgt = has ? rpmAt(tg, sim.v) : 0;
+    const need = tgt - sim.rpm;
+    const over = has && tgt > cfg.redline;
+    const hit = free && has && !over && Math.abs(need) <= 150;
+    const show = has && !state.hideHints;           // hints off: only the needle moves
+
+    $('needle').style.transform = 'rotate(' + ang(sim.rpm).toFixed(2) + 'deg)';
+    const mark = $('targetMark');
+    mark.style.visibility = show ? 'visible' : 'hidden';
+    mark.style.transform = 'rotate(' + ang(tgt).toFixed(2) + 'deg)';
+    mark.classList.toggle('over', over);
+    const blip = $('blipArc');
+    blip.setAttribute('d', show ? arc(134, ang(sim.rpm), ang(tgt)) : '');
+    blip.classList.toggle('up', has && need < 0);
+    const dt = $('deltaText');
+    dt.textContent = show ? (need >= 0 ? '+' : '−') + fmt(Math.abs(need)) : '';
+    dt.setAttribute('class', 'delta' + (over ? ' over' : hit ? ' hit' : need < 0 ? ' up' : ''));
+    $('deltaLabel').textContent = !show ? '' : over ? '과회전' : !free ? tg + '단 블립' : hit ? '지금 연결' : need > 0 ? 'rpm 더 올리기' : 'rpm 내려올 때까지';
+
+    $('pSpeed').textContent = String(Math.round(sim.v));
+    $('pGear').textContent = sim.gear ? String(sim.gear) : 'N';
+    $('pGearUnit').textContent = (sim.gear ? '단' : '중립') + (free ? ' · 클러치 밟음' : '');
+    $('pRpm').textContent = fmt(sim.rpm);
+    const pt = $('pTarget');
+    pt.className = 'p-target' + (over && !state.hideHints ? ' over' : '');
+    pt.textContent = sim.stalled ? '시동이 꺼졌습니다. Space를 밟거나 N에 놓고 Enter를 누르세요.'
+      : state.hideHints ? '힌트를 숨겼습니다. 변속한 뒤 판정만 알려 줍니다.'
+      : !sim.gear ? '중립입니다. Space를 밟고 숫자 키로 기어를 넣으세요.'
+      : !has ? '1단입니다. 더 내릴 단이 없습니다.'
+      : over ? tg + '단은 지금 속도에서 ' + fmt(tgt) + ' rpm, 레드라인을 넘습니다. 더 감속하세요.'
+      : free ? tg + '단 목표 ' + fmt(tgt) + ' rpm (바늘 ' + needleTxt(tgt) + ')'
+      : tg + '단으로 내리면 ' + fmt(tgt) + ' rpm (바늘 ' + needleTxt(tgt) + ')';
+
+    for (const p in pedalEls) pedalEls[p].classList.toggle('on', sim.keys[p]);
+    $('startBtn').hidden = !sim.stalled;
+    document.querySelectorAll('#pGears button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.g === sim.gear)));
+  }
+
+  function renderLog() {
+    const box = $('shiftLog');
+    box.textContent = '';
+    if (!logRows.length) {
+      const li = document.createElement('li');
+      const s = document.createElement('span'); s.className = 'meta';
+      s.textContent = '아직 기록이 없습니다. 클러치를 밟고 기어를 바꾼 뒤 떼면 여기에 쌓입니다.';
+      li.appendChild(s); box.appendChild(li);
+    }
+    logRows.forEach(r => {
+      const li = document.createElement('li');
+      const add = (cls, text) => { const s = document.createElement('span'); s.className = cls; s.textContent = text; li.appendChild(s); };
+      add('shift', (r.from || 'N') + '→' + r.to + '단');
+      add('grade g-' + r.cls, r.grade);
+      add('meta', Math.round(r.v) + ' km/h · 목표 ' + fmt(r.target) + ' · 오차 ' + (r.diff >= 0 ? '+' : '−') + fmt(Math.abs(r.diff)));
+      if (r.tag) add('meta', r.tag);
+      box.appendChild(li);
+    });
+    $('tally').textContent = '완벽 ' + tally.ok + ' · 좋음 ' + tally.info + ' · 어긋남 ' + tally.miss + ' · 시동 꺼짐 ' + tally.stall;
+  }
+
+  function onClutchRelease() {
+    const g = sim.gear, old = sim.gearIn;
+    if (!g || sim.stalled) return;            // neutral, or a dead engine: nothing to match
+    const synced = sim.v * perKmh(g);
+    const diff = sim.rpm - synced;
+    if (g !== old && synced >= 1000) {
+      const a = Math.abs(diff), d = fmt(a), down = old > 0 && g < old;
+      let cls, grade, text;
+      if (synced > cfg.redline + 200) {
+        cls = 'danger'; grade = '과회전';
+        text = Math.round(sim.v) + 'km/h에서 ' + g + '단은 ' + fmt(synced) + 'rpm입니다. 실제 차였다면 엔진이 상합니다.';
+      } else if (a <= 150) {
+        cls = 'ok'; grade = '완벽'; text = '오차 ' + d + 'rpm. 충격 없이 붙었습니다.';
+      } else if (a <= 400) {
+        cls = 'info'; grade = '좋음'; text = '오차 ' + d + 'rpm. ' + (diff < 0 ? '조금 모자랐습니다.' : '조금 넘쳤습니다.');
+      } else if (diff < 0) {
+        cls = 'warn'; grade = down ? '블립 부족' : '연결 늦음';
+        text = d + 'rpm 모자랐습니다. 엔진브레이크가 걸리며 앞으로 쏠립니다.';
+      } else {
+        cls = 'warn'; grade = down ? '블립 과다' : '연결 빠름';
+        text = d + 'rpm 넘쳤습니다. 차가 앞으로 튑니다.';
+      }
+      const tag = !old ? '중립에서' : !down ? '업시프트' : (sim.heel && sim.keys.brake) ? '힐앤토' : '레브매치만';
+      setResult(cls, grade, (old || 'N') + '→' + g + '단 · ' + text);
+      if (cls === 'ok') tally.ok++; else if (cls === 'info') tally.info++; else tally.miss++;
+      logRows.unshift({ from: old, to: g, v: sim.v, target: synced, diff, cls, grade, tag });
+      if (logRows.length > 10) logRows.pop();
+      renderLog();
+      if (a > 400) thunk(clamp((a - 400) / 1600, 0.15, 1), sim.analogClutch ? 0 : 0.12);
+      if (a > 150) {
+        const dial = $('dial');
+        dial.style.setProperty('--j', clamp(diff / 60, -12, 12).toFixed(1) + 'px');
+        dial.classList.remove('jolt'); void dial.getBoundingClientRect(); dial.classList.add('jolt');
+      }
+    }
+  }
+
+  // Pedal positions 0–1. Keys and touch give 0 or 1; a controller axis gives anything in between.
+  const kb = { clutch: false, brake: false, gas: false }, gp = { clutch: 0, brake: 0, gas: 0 };
+  function syncPedals() {
+    const was = sim.keys.clutch;
+    for (const p in kb) {
+      sim.ped[p] = Math.max(kb[p] ? 1 : 0, gp[p]);
+      sim.keys[p] = p === 'clutch' ? sim.ped[p] >= 0.7 : sim.ped[p] > 0.05;      // clutch counts as down past 70 %
+      if (pedalEls[p]) {
+        pedalEls[p].classList.toggle('on', sim.keys[p]);
+        pedalEls[p].style.setProperty('--fill', Math.round(sim.ped[p] * 100) + '%');
+      }
+    }
+    if (sim.keys.clutch && !was) { sim.gearIn = sim.gear; sim.heel = false; sim.analogClutch = !kb.clutch; }
+    else if (!sim.keys.clutch && was) onClutchRelease();
+    if (!sim.running) drawPractice();
+  }
+  function setPedal(p, down) {
+    if (kb[p] === down) return;
+    kb[p] = down;
+    syncPedals();
+  }
+
+  function shiftTo(g) {
+    if (!sim.keys.clutch) { setResult('warn', '기어 갈림', 'Space(클러치)를 밟은 채로 숫자 키를 눌러야 들어갑니다.'); return; }
+    sim.gear = g;
+    if (!sim.running) drawPractice();
+  }
+
+  function preset(g, v) {
+    lastPreset = [g, v];
+    sim.v = v; sim.gear = g; sim.gearIn = g; sim.th = 0; sim.br = 0; sim.heel = false; sim.boost = 0; sim.cut = false;
+    sim.stalled = false; sim.crank = 0; sim.locked = g > 0; sim.bite = g > 0 ? 1 : 0;
+    sim.rpm = g > 0 ? Math.max(IDLE, v * perKmh(g)) : IDLE;
+    if ($('pResult').classList.contains('danger')) setResult('none', '준비', '시작 조건으로 되돌렸습니다.');
+    drawPractice();
+  }
+
+  // Drivetrain model. Engine alone: the tuned blip/fall rates. Clutch biting: a torque that pulls engine and
+  // car toward each other. Turning together: engine speed follows the wheels, and the engine dies below ~400 rpm.
+  const M_CAR = 1450, R_WHEEL = 0.32, ETA = 0.9;
+  const K_RPM = 60 / (2 * Math.PI * 0.2);      // rpm/s per Nm on the engine alone (0.2 kg·m² of rotating mass)
+  const STALL_RPM = 400, A_CAP = 3.3, T_FULL = 232;
+  // Rev limiter by fuel cut: at the redline the fuel stops, the engine falls CUT_DROP rpm, the fuel comes back.
+  // That bounce, about 15 times a second, is what makes a limiter go 'brrrap' instead of holding a steady note.
+  const CUT_DROP = 160, CUT_FALL = 4500;
+  const torqueFactor = rpm => rpm < 2000 ? 0.55 + 0.45 * rpm / 2000 : rpm > 4700 ? Math.max(0.6, 4700 / rpm) : 1;
+
+  // Idle control fights a falling engine speed (so a gentle clutch-only pull-away works); the brakes win over it.
+  const idleTorque = rpm => sim.stalled ? 0 : clamp((900 - rpm) * 0.6, 0, 90) * (1 - sim.br);
+
+  function stall(why) {
+    sim.stalled = true; sim.crank = 0; sim.cut = false; tally.stall++;
+    setResult('danger', '시동 꺼짐', why + ' Space를 밟거나 N에 놓고 Enter로 다시 거세요.');
+    renderLog();
+  }
+  function startEngine() {
+    if (!sim.stalled || sim.crank > 0) return;
+    if (!sim.keys.clutch && sim.gear > 0) { setResult('warn', '시동 불가', 'Space(클러치)를 밟거나 N에 놓아야 시동이 걸립니다.'); return; }
+    sim.crank = 0.6;
+    setResult('none', '시동 중', '스타터가 도는 중입니다.');
+  }
+
+  function step(dt) {
+    const k = sim.keys, gasK = state.gas || 1;
+    sim.th += (sim.ped.gas - sim.th) * Math.min(1, dt / 0.06);
+    sim.br += (sim.ped.brake - sim.br) * Math.min(1, dt / 0.12);
+    const th = sim.stalled ? 0 : sim.th;
+    // Boost builds under throttle with the engine loaded (a free-revving blip barely spools it) and bleeds off.
+    const loadedNow = !k.clutch && sim.gear > 0 && !sim.stalled;
+    const want = th * clamp((sim.rpm - 1500) / 2500, 0, 1) * (loadedNow ? 1 : 0.35);
+    sim.boost += (want - sim.boost) * Math.min(1, dt / (want > sim.boost ? 0.45 : 0.3));
+    const fall = (700 + sim.rpm * 0.14) * (state.fall || 1);      // rpm/s the engine loses on its own, off throttle
+    const a0 = -(0.12 + 0.00004 * sim.v * sim.v) - 3.5 * (state.brake || 1) * sim.br;   // m/s², drag + brake
+    const move = acc => {
+      if (hold && !k.gas && !k.brake) acc = 0;
+      sim.v = Math.max(0, sim.v + acc * 3.6 * dt);
+    };
+    const coupled = !k.clutch && sim.gear > 0;
+
+    if (sim.crank > 0) {                           // starter motor
+      if (coupled) sim.crank = 0;
+      else {
+        sim.crank -= dt;
+        sim.rpm = Math.min(250, sim.rpm + 1500 * dt);
+        if (sim.crank <= 0) { sim.stalled = false; setResult('ok', '시동', '시동이 걸렸습니다.'); }
+      }
+    }
+
+    if (!coupled) {                                // clutch down or neutral: engine spins free, car coasts
+      sim.bite = 0; sim.locked = false;
+      if (sim.stalled) { if (sim.crank <= 0) sim.rpm = Math.max(0, sim.rpm - 1500 * dt); }
+      else {
+        // With no load, a pedal depth settles at a speed: floored = past the limiter, 30 % is about 2,800 rpm.
+        const settle = IDLE + (cfg.redline + 600 - IDLE) * th;
+        let r;
+        if (sim.cut) {                             // no fuel: falls until it is far enough under the limiter
+          r = sim.rpm - CUT_FALL * dt;
+          if (r < cfg.redline - CUT_DROP || th < 0.05) sim.cut = false;
+        } else {
+          r = sim.rpm < settle
+            ? Math.min(settle, sim.rpm + Math.max(th * 5000 * gasK, sim.rpm < IDLE ? 3000 : 0) * dt)
+            : Math.max(settle, sim.rpm - (1 - th) * fall * dt);
+          if (r >= cfg.redline && th > 0.05) sim.cut = true;
+        }
+        sim.rpm = Math.min(r, cfg.redline);
+        if (k.clutch && k.brake && k.gas) sim.heel = true;
+      }
+      move(a0);
+      return;
+    }
+
+    const ov = overall(sim.gear), per = perKmh(sim.gear);
+    const toAcc = ov * ETA / (M_CAR * R_WHEEL);    // m/s² of car per Nm at the crank
+    // How hard the clutch clamps: pedal up = 1, and 30–70 % of pedal travel is the slipping zone. A key release
+    // has no travel, so it is eased in over 0.35 s; an analog pedal is followed directly.
+    const capT = clamp((0.7 - sim.ped.clutch) / 0.4, 0, 1);
+    sim.bite = capT <= sim.bite ? capT : Math.min(capT, sim.bite + dt / (sim.analogClutch ? 0.06 : 0.35));
+    const carry = Math.abs(th * gasK * T_FULL * torqueFactor(Math.max(sim.rpm, IDLE)) - (1 - th) * 40);   // Nm it must carry to stay locked
+    const grip = 500 * sim.bite * sim.bite;                             // Nm the clutch can carry; gentle near the bite point
+    if (sim.locked && grip < carry) sim.locked = false;                 // half clutch under load: it slips again
+
+    if (!sim.locked) {                             // clutch biting
+      const diff = sim.rpm - sim.v * per;
+      const tc = Math.min(grip, sim.bite < 1 ? A_CAP / toAcc : 500) * Math.sign(diff);   // Nm through the clutch
+      const drive = sim.cut ? 0 : th * gasK * (105 + (T_FULL * torqueFactor(sim.rpm) - 105) * Math.min(1, sim.bite * 4));
+      const idle = idleTorque(sim.rpm);
+      const loss = sim.stalled ? 1200 : (1 - th) * fall;
+      let r = sim.rpm + ((drive + idle - tc) * K_RPM - loss) * dt;
+      if (diff >= 0) {                                               // rev limiter (not when the wheels spin it up)
+        if (r >= cfg.redline && th > 0.05) sim.cut = true;
+        r = Math.min(r, cfg.redline);
+      }
+      if (sim.cut && (r < cfg.redline - CUT_DROP || th < 0.05)) sim.cut = false;
+      sim.rpm = Math.max(0, r);
+      move(a0 + clamp(tc * toAcc, -A_CAP, A_CAP));
+      const d2 = sim.rpm - sim.v * per;
+      if ((Math.abs(d2) < 40 || d2 * diff < 0) && grip >= carry) { sim.locked = true; sim.rpm = sim.v * per; }
+      if (!sim.stalled && sim.rpm < STALL_RPM) {
+        stall(sim.v < 4 ? '출발 회전수가 모자랐습니다. K로 2,500rpm쯤 올린 채 Space를 떼세요.' : '이 속도에는 단이 너무 높습니다.');
+      }
+      return;
+    }
+
+    // turning together
+    const synced = sim.v * per;
+    let a = a0;
+    if (sim.stalled) {
+      a -= 25 * toAcc;                                                // a dead engine drags on the wheels
+    } else {
+      // at the limiter in gear the wheels hold the rpm, so the cut just pulses on a timer
+      if (synced >= cfg.redline - 30 && th > 0.05) {
+        sim.cutT += dt;
+        if (sim.cutT > 0.04) { sim.cut = !sim.cut; sim.cutT = 0; }
+      } else { sim.cut = false; sim.cutT = 0; }
+      if (synced < cfg.redline && !sim.cut) a += th * gasK * Math.min(A_CAP, T_FULL * torqueFactor(Math.max(synced, IDLE)) * toAcc);
+      a -= (1 - th) * 0.15 * ov * (synced / 6800);                    // engine braking
+      a += idleTorque(synced) * toAcc;                                // idle control keeps it creeping
+    }
+    move(a);
+    sim.rpm = sim.v * per;
+    if (sim.stalled) {
+      if (sim.rpm > 450) { sim.stalled = false; setResult('ok', '밀어걸기', '바퀴가 엔진을 돌려 시동이 다시 걸렸습니다.'); }
+    } else if (sim.rpm < STALL_RPM) {
+      stall('기어가 물린 채 속도가 너무 떨어졌습니다. 멈출 때는 Space를 밟거나 N에 넣으세요.');
+    }
+  }
+
+  // engine note, so the blip can be judged by ear. One synth; SOUND[car] sets its timbre.
+  // The wave runs on the 4-stroke cycle frequency (rpm/120), so orders can be halves of a crank order:
+  // orders: { crank order: amplitude } (2 = firing). hi: weight of the upper orders 9–24. drive: waveshaper
+  // saturation. peaks: three resonances [Hz, Q, dB]. lp/lpRpm: low-pass base and rpm slope. nb/nbRpm/nbQ/noise:
+  // combustion-noise band. jitter: cycle-to-cycle pitch wander (fraction). turbo: has the intake/turbo layer.
+  const SOUND = {
+    n: {    // the original recipe, unchanged
+      orders: { 1: 0.10, 2: 1, 3: 0.12, 4: 0.55, 5: 0.08, 6: 0.38, 8: 0.24, 10: 0.15, 12: 0.10, 14: 0.06, 16: 0.04 },
+      hi: 1, drive: 2.2, peaks: [[310, 2, 8], [880, 3, 5], [1000, 1, 0]], lp: 700, lpRpm: 0.5,
+      nb: 700, nbRpm: 0.25, nbQ: 0.8, noise: 1, gain: 1, jitter: 0, turbo: false
+    },
+    ad: {   // 1.6T Gamma with a tuning resonator and variable exhaust (valve open): a cruise drone, a grumble from
+            // uneven cylinders (half orders), less fizz on top, and rasp riding on the firing pulses under load
+      orders: { 0.5: 0.05, 1: 0.10, 1.5: 0.05, 2: 1, 2.5: 0.04, 3: 0.14, 4: 0.45, 5: 0.10, 6: 0.30, 8: 0.20, 10: 0.14, 12: 0.09, 14: 0.06, 16: 0.04 },
+      hi: 0.7, drive: 1.6, peaks: [[95, 3, 6], [300, 1.4, 5], [2400, 1, 4]], lp: 900, lpRpm: 0.6,
+      nb: 1100, nbRpm: 0.35, nbQ: 0.6, noise: 1.5, gain: 1, jitter: 0.006, turbo: true
+    }
+  };
+  let ac = null, osc1, osc2, filt, gain, nBand, nGain, nMod, shaper, pks, comp, burstBuf, noiseBuf, jGain, fx, master;
+  let iBand, iGain, iMod, wOsc, wGain;                 // intake roar and turbo whistle
+  let snd = SOUND[car], soundOn = false, silentEl = null, previewUntil = 0;
+  let prevGas = 0, prevCut = false;
+  const turboOn = () => snd.turbo && !!state.turboSound;
+  // volume slider 0–100 %, squared so the low end of the slider is usable (50 % ≈ −12 dB)
+  const volGain = () => { const v = (state.volume == null ? 50 : state.volume) / 100; return v * v; };
+  function applySound() {
+    snd = SOUND[car];
+    if (!ac) return;
+    const re = new Float32Array(97), im = new Float32Array(97);
+    for (const k in snd.orders) im[Math.round(+k * 2)] = snd.orders[k];
+    for (let k = 18; k <= 48; k += 2) im[k * 2] = snd.hi * 0.9 / k;     // upper orders, the part a phone speaker can reproduce
+    osc1.setPeriodicWave(ac.createPeriodicWave(re, im));
+    const curve = new Float32Array(257);
+    for (let i = 0; i < 257; i++) curve[i] = Math.tanh(snd.drive * (i / 128 - 1));
+    shaper.curve = curve;
+    pks.forEach((b, i) => { b.frequency.value = snd.peaks[i][0]; b.Q.value = snd.peaks[i][1]; b.gain.value = snd.peaks[i][2]; });
+    nBand.Q.value = snd.nbQ;
+  }
+  // a short burst of the noise buffer through a band-pass: the click in a driveline thunk
+  function burst(t, f, q, level, decay) {
+    const src = ac.createBufferSource(); src.buffer = burstBuf;
+    const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(level, t + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+    src.connect(bp); bp.connect(g); g.connect(master);
+    src.start(t); src.stop(t + decay + 0.02);
+  }
+  // Clutch engaged with the engine off its matched speed: the driveline takes up its lash with a knock.
+  // lv 0–1 scales with the rpm gap; delay lets a key release bite before the sound lands.
+  function thunk(lv, delay) {
+    if (!ac || !soundOn) return;
+    const t = ac.currentTime + delay;
+    const o = ac.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(170, t); o.frequency.exponentialRampToValueAtTime(60, t + 0.16);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.9 * lv, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+    o.connect(g); g.connect(master);         // past the compressor, so the engine note does not swallow it
+    o.start(t); o.stop(t + 0.26);
+    burst(t, 1300, 3, 0.4 * lv, 0.03);                // the metallic edge of the knock
+  }
+  // Blow-off valve venting to air when the throttle shuts on boost: a whistle that falls from the turbine's pitch,
+  // with a breath of air on the same note. lv 0–1 is the boost at the lift.
+  function blowOff(lv) {
+    const t = ac.currentTime, f0 = 2200 + 5200 * lv, dur = 0.35 + 0.35 * lv;
+    const o = ac.createOscillator(); o.type = 'triangle';
+    o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f0 * 0.4, t + dur);
+    const og = ac.createGain();
+    const L = 0.22 * lv + 0.06;
+    og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(L, t + 0.02);
+    og.gain.setValueAtTime(L, t + dur * 0.4); og.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(og); og.connect(fx);
+    o.start(t); o.stop(t + dur + 0.05);
+    const src = ac.createBufferSource(); src.buffer = noiseBuf;
+    const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 6;
+    bp.frequency.setValueAtTime(f0, t); bp.frequency.exponentialRampToValueAtTime(f0 * 0.4, t + dur);
+    const ng = ac.createGain();
+    ng.gain.setValueAtTime(0.0001, t); ng.gain.exponentialRampToValueAtTime(1.2 * lv + 0.3, t + 0.015);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.8);
+    src.connect(bp); bp.connect(ng); ng.connect(fx);
+    src.start(t, Math.random()); src.stop(t + dur + 0.05);
+  }
+  // Compressor surge: with the throttle shut on boost, air stalls and backs through the compressor in pulses,
+  // the 'chu-chu' flutter. Air noise plus the falling turbine note, chopped by a square wave that slows from
+  // about 18 to 7 Hz as the boost drains.
+  function surge(lv) {
+    const t = ac.currentTime + 0.05, dur = 0.5 + 0.4 * lv;
+    const chop = ac.createGain(); chop.gain.value = 0.5;
+    const lfo = ac.createOscillator(); lfo.type = 'square';
+    lfo.frequency.setValueAtTime(18, t); lfo.frequency.exponentialRampToValueAtTime(7, t + dur);
+    const depth = ac.createGain(); depth.gain.value = 0.5;
+    lfo.connect(depth); depth.connect(chop.gain);
+    const env = ac.createGain();
+    const L = 0.6 * lv + 0.25;                         // hold, then fade: an exponential fade alone dies under the engine
+    env.gain.setValueAtTime(0.0001, t); env.gain.exponentialRampToValueAtTime(L, t + 0.03);
+    env.gain.setValueAtTime(L, t + dur * 0.55); env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    chop.connect(env); env.connect(fx);
+    const src = ac.createBufferSource(); src.buffer = noiseBuf;
+    const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.7;
+    bp.frequency.setValueAtTime(1000, t); bp.frequency.exponentialRampToValueAtTime(500, t + dur);
+    const ng = ac.createGain(); ng.gain.value = 2.2;
+    src.connect(bp); bp.connect(ng); ng.connect(chop);
+    const o = ac.createOscillator(); o.type = 'sine';
+    const f0 = 1800 + 3000 * lv;
+    o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f0 * 0.5, t + dur);
+    const og = ac.createGain(); og.gain.value = 0.35;
+    o.connect(og); og.connect(chop);
+    src.start(t, Math.random()); src.stop(t + dur + 0.05);
+    o.start(t); o.stop(t + dur + 0.05); lfo.start(t); lfo.stop(t + dur + 0.05);
+  }
+  function audioUpdate() {
+    if (!ac) return;
+    const t = ac.currentTime, on = soundOn && (sim.running || performance.now() < previewUntil) && !sim.stalled, th = sim.th;
+    osc1.frequency.setTargetAtTime(sim.rpm / 120, t, 0.02);    // cycle frequency; the wave carries the engine orders
+    jGain.gain.setTargetAtTime(sim.rpm / 120 * snd.jitter, t, 0.05);
+    osc2.frequency.setTargetAtTime(sim.rpm / 30, t, 0.02);     // firing frequency (2 per rev), pulses the noise
+    // fuel cut: the note drops out and the filter closes as if off throttle, sharply, then snaps back
+    const cut = sim.cut, te = cut ? 0 : th, tau = cut !== prevCut ? 0.006 : 0.03;
+    if (on && cut && !prevCut) burst(t, 350 + Math.random() * 500, 1, 0.18 * snd.gain, 0.04);   // the misfire 'b' of each bounce
+    prevCut = cut;
+    filt.frequency.setTargetAtTime(snd.lp + sim.rpm * snd.lpRpm + te * 2400, t, tau);   // opens up under load
+    nBand.frequency.setTargetAtTime(snd.nb + sim.rpm * snd.nbRpm, t, 0.04);
+    const n = on ? (0.03 + 0.10 * te) * snd.noise : 0;
+    nGain.gain.setTargetAtTime(n, t, tau);
+    nMod.gain.setTargetAtTime(n, t, tau);
+    gain.gain.setTargetAtTime(on ? (0.16 + 0.26 * te) * snd.gain * (cut ? 0.3 : 1) : 0, t, tau);
+
+    // intake and turbo (boost itself is tracked in step); a sharp lift on boost vents through the blow-off valve
+    // and flutters the compressor (surge)
+    const gas = sim.ped.gas, tb = on && turboOn(), boost = sim.boost;
+    if (tb && prevGas >= 0.1 && gas < 0.1 && boost > 0.15) { blowOff(boost); surge(boost); sim.boost *= 0.25; }
+    prevGas = gas;
+    const ig = tb ? th * (0.05 + 0.10 * Math.min(1, sim.rpm / 6500)) : 0;
+    iBand.frequency.setTargetAtTime(350 + sim.rpm * 0.12, t, 0.04);
+    iGain.gain.setTargetAtTime(ig, t, 0.03);
+    iMod.gain.setTargetAtTime(ig * 0.6, t, 0.03);
+    wOsc.frequency.setTargetAtTime(2200 + 5200 * boost, t, 0.05);
+    wGain.gain.setTargetAtTime(tb ? 0.035 * Math.pow(boost, 1.5) : 0, t, 0.05);
+  }
+  function unlockMobileAudio() {
+    // iOS mutes Web Audio while the ringer switch is on silent. Switching the audio session to playback
+    // (or, on older iOS, keeping a silent media element playing) lets it through.
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    try {
+      if (!silentEl) {
+        const n = 2000, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
+        const w = (o, str) => { for (let i = 0; i < str.length; i++) b[o + i] = str.charCodeAt(i); };
+        w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+        v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true);
+        v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+        b.fill(128, 44);
+        let str = ''; for (let i = 0; i < b.length; i++) str += String.fromCharCode(b[i]);
+        silentEl = new Audio('data:audio/wav;base64,' + btoa(str));
+        silentEl.loop = true; silentEl.setAttribute('playsinline', '');
+      }
+      if (soundOn) { const p = silentEl.play(); if (p && p.catch) p.catch(() => {}); }
+      else silentEl.pause();
+    } catch (e) {}
+  }
+  function toggleSound() {
+    try {
+      if (!ac) {
+        ac = new (window.AudioContext || window.webkitAudioContext)();
+        // Inline-four recipe: even engine orders (2nd = firing, 4th, 6th…) dominate and odd orders stay faint.
+        // That even-order stack is why a four buzzes instead of burbling. The wave, the saturation and the
+        // exhaust resonances come from SOUND[car] (applySound).
+        osc1 = ac.createOscillator();
+        shaper = ac.createWaveShaper();
+        pks = [0, 1, 2].map(() => { const b = ac.createBiquadFilter(); b.type = 'peaking'; return b; });
+        filt = ac.createBiquadFilter(); filt.type = 'lowpass'; filt.Q.value = 0.7;
+        gain = ac.createGain(); gain.gain.value = 0;
+        osc1.connect(shaper); shaper.connect(pks[0]); pks[0].connect(pks[1]); pks[1].connect(pks[2]); pks[2].connect(filt); filt.connect(gain);
+        master = ac.createGain(); master.gain.value = volGain(); master.connect(ac.destination);   // volume slider
+        comp = ac.createDynamicsCompressor();
+        comp.threshold.value = -14; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.12;
+        gain.connect(comp); comp.connect(master);
+        fx = ac.createGain(); fx.gain.value = 0.9; fx.connect(master);   // one-shot turbo sounds, past the compressor
+        // noise: combustion, pulsed once per firing
+        const buf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = buf.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+        noiseBuf = buf;
+        const noise = ac.createBufferSource(); noise.buffer = buf; noise.loop = true;
+        burstBuf = ac.createBuffer(1, Math.round(ac.sampleRate * 0.3), ac.sampleRate);
+        burstBuf.getChannelData(0).set(d.subarray(0, burstBuf.length));
+        nBand = ac.createBiquadFilter(); nBand.type = 'bandpass';
+        nGain = ac.createGain(); nGain.gain.value = 0;
+        osc2 = ac.createOscillator(); osc2.type = 'sine';
+        nMod = ac.createGain(); nMod.gain.value = 0;
+        osc2.connect(nMod); nMod.connect(nGain.gain);
+        noise.connect(nBand); nBand.connect(nGain); nGain.connect(comp);
+        // pitch wander: slow random wobble (about 30 Hz steps, smoothed) added to the wave's frequency
+        const jb = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), jd = jb.getChannelData(0);
+        const step = Math.round(ac.sampleRate / 30);
+        let from = 0, to = Math.random() * 2 - 1;
+        for (let i = 0; i < jd.length; i++) {
+          if (i % step === 0) { from = to; to = Math.random() * 2 - 1; }
+          const x = (i % step) / step; jd[i] = from + (to - from) * x * x * (3 - 2 * x);
+        }
+        const jit = ac.createBufferSource(); jit.buffer = jb; jit.loop = true;
+        jGain = ac.createGain(); jGain.gain.value = 0;
+        jit.connect(jGain); jGain.connect(osc1.frequency);
+        // intake roar (open intake), pulsed by the intake strokes, and the turbo whistle
+        const inoise = ac.createBufferSource(); inoise.buffer = buf; inoise.loop = true;
+        iBand = ac.createBiquadFilter(); iBand.type = 'bandpass'; iBand.Q.value = 0.9;
+        iGain = ac.createGain(); iGain.gain.value = 0;
+        iMod = ac.createGain(); iMod.gain.value = 0;
+        osc2.connect(iMod); iMod.connect(iGain.gain);
+        inoise.connect(iBand); iBand.connect(iGain); iGain.connect(comp);
+        wOsc = ac.createOscillator(); wOsc.type = 'sine';
+        wGain = ac.createGain(); wGain.gain.value = 0;
+        wOsc.connect(wGain); wGain.connect(comp);
+        applySound();
+        jit.start(); inoise.start(0, 0.7); wOsc.start();
+        osc1.start(); osc2.start(); noise.start();
+      }
+      ac.resume();
+      soundOn = !soundOn;
+      unlockMobileAudio();
+      // paused: rev for a moment so it is clear the sound works
+      if (soundOn && !sim.running) { previewUntil = performance.now() + 1500; setTimeout(audioUpdate, 1550); }
+    } catch (e) { soundOn = false; }
+    $('soundBtn').setAttribute('aria-pressed', String(soundOn));
+    $('soundBtn').textContent = soundOn ? '엔진음 끄기' : '엔진음 켜기';
+    audioUpdate();
+  }
+
+  function setHint() {
+    $('focusHint').textContent = sim.running
+      ? '주행 중입니다. 다른 창을 누르면 일시정지합니다.'
+      : '일시정지. Space, J, K나 숫자 키를 누르면 시작합니다. 반응이 없으면 이 페이지를 한 번 클릭하세요.';
+  }
+  function frame(t) {
+    if (!sim.running) return;
+    const dt = Math.min(0.05, Math.max(0, (t - sim.last) / 1000));
+    sim.last = t;
+    pollPad(); step(dt); drawPractice(); audioUpdate();
+    requestAnimationFrame(frame);
+  }
+  function start() {
+    if (sim.running || mode !== 'practice') return;
+    sim.running = true; sim.last = performance.now();
+    setHint();
+    requestAnimationFrame(frame);
+  }
+  function pause() {
+    if (!sim.running) return;
+    sim.running = false;
+    // the key-up is lost along with focus: leave the lever in neutral rather than dump the clutch
+    if (sim.keys.clutch && sim.gear > 0) sim.gear = 0;
+    for (const p in kb) {
+      kb[p] = false; gp[p] = 0; sim.ped[p] = 0; sim.keys[p] = false;
+      if (pedalEls[p]) pedalEls[p].style.setProperty('--fill', '0%');
+    }
+    sim.th = 0; sim.br = 0; sim.boost = 0; sim.cut = false;
+    setHint(); audioUpdate(); drawPractice();
+  }
+
+  function setMode(m) {
+    mode = m === 'calc' ? 'calc' : 'practice';
+    if (mode !== 'practice') pause();
+    document.querySelectorAll('[data-mode]').forEach(el => { el.hidden = el.dataset.mode !== mode; });
+    document.querySelectorAll('.tabs button[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === mode)));
+    $('dial').classList.toggle('live', mode === 'practice');
+    document.body.dataset.view = mode;
+    render();
+    if (location.hash !== '#' + mode) { try { location.hash = mode; } catch (e) {} }
+  }
+
+  const PEDAL_KEYS = { Space: 'clutch', KeyJ: 'brake', KeyK: 'gas' };
+  const isField = e => /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'checkbox' && e.target.type !== 'range';
+  window.addEventListener('keydown', e => {
+    if (mode !== 'practice' || e.metaKey || e.ctrlKey || e.altKey || isField(e)) return;
+    const p = PEDAL_KEYS[e.code];
+    const m = /^(?:Digit|Numpad)([0-6])$/.exec(e.code);
+    const other = { KeyN: 'neutral', KeyR: 'reset', Enter: 'ignition', NumpadEnter: 'ignition' }[e.code];
+    if (!p && !m && !other) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    start();
+    if (p) setPedal(p, true);
+    else if (m) shiftTo(+m[1]);
+    else if (other === 'neutral') shiftTo(0);
+    else if (other === 'ignition') startEngine();
+    else preset(lastPreset[0], lastPreset[1]);
+  });
+  window.addEventListener('keyup', e => {
+    const p = PEDAL_KEYS[e.code];
+    if (!p || mode !== 'practice' || isField(e)) return;
+    e.preventDefault();      // Space must not click a focused button
+    setPedal(p, false);
+  });
+  window.addEventListener('blur', pause);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+  window.addEventListener('hashchange', () => {
+    const h = location.hash.slice(1);
+    if ((h === 'calc' || h === 'practice') && h !== mode) setMode(h);
+  });
+
+  const hasTouch = 'ontouchstart' in window;
+  document.querySelectorAll('.pedal').forEach(b => {
+    const p = b.dataset.pedal;
+    pedalEls[p] = b;
+    b.addEventListener('pointerdown', e => {
+      if (hasTouch && e.pointerType === 'touch') return;      // fingers are handled by the touch listeners below
+      e.preventDefault();
+      try { b.setPointerCapture(e.pointerId); } catch (x) {}
+      start(); setPedal(p, true);
+    });
+    const up = e => { if (hasTouch && e.pointerType === 'touch') return; setPedal(p, false); };
+    b.addEventListener('pointerup', up);
+    b.addEventListener('pointercancel', up);
+    b.addEventListener('contextmenu', e => e.preventDefault());
+  });
+  for (let g = 0; g <= 6; g++) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = g ? String(g) : 'N'; b.dataset.g = g; b.setAttribute('aria-label', g ? g + '단' : '중립');
+    b.addEventListener('click', () => { start(); shiftTo(g); });
+    $('pGears').appendChild(b);
+  }
+  // Touch: several fingers at once (brake + clutch + throttle, or clutch + a gear). Each finger is tracked by
+  // the control it landed on; iOS sends no click for a second finger, so gears shift on touchstart.
+  const pad = document.querySelector('[data-mode="practice"] .controls');
+  const touchHeld = { clutch: false, brake: false, gas: false };
+  const syncTouches = e => {
+    const held = { clutch: false, brake: false, gas: false };
+    for (let i = 0; i < e.touches.length; i++) {
+      const el = e.touches[i].target, b = el && el.closest ? el.closest('.pedal') : null;
+      if (b) held[b.dataset.pedal] = true;
+    }
+    ['brake', 'gas', 'clutch'].forEach(p => {
+      if (touchHeld[p] !== held[p]) { touchHeld[p] = held[p]; setPedal(p, held[p]); }
+    });
+  };
+  pad.addEventListener('touchstart', e => {
+    if (!e.target.closest || !e.target.closest('.pedal, #pGears button, #startBtn')) return;   // sliders and other buttons stay native
+    e.preventDefault();
+    start();
+    syncTouches(e);
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const el = e.changedTouches[i].target, g = el && el.closest ? el.closest('#pGears button') : null;
+      if (g) shiftTo(+g.dataset.g);
+      if (el && el.closest && el.closest('#startBtn')) startEngine();
+    }
+  }, { passive: false });
+  pad.addEventListener('touchend', syncTouches);
+  pad.addEventListener('touchcancel', syncTouches);
+  document.querySelectorAll('#presets button').forEach(b => b.addEventListener('click', () => preset(+b.dataset.g, +b.dataset.v)));
+  document.querySelectorAll('.tabs button[data-tab]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.tab)));
+  function setCar(k) {
+    if (!CARS[k] || k === car) return;
+    car = k; cfg = cfgs[k];
+    save(); fillSetup(); preset(lastPreset[0], lastPreset[1]); rebuildAll(); applySound();
+  }
+  document.querySelectorAll('#carTabs button').forEach(b => b.addEventListener('click', () => setCar(b.dataset.car)));
+  $('soundBtn').addEventListener('click', toggleSound);
+  $('startBtn').addEventListener('click', () => { start(); startEngine(); });
+
+  // ---- game controller: analog keyboards in controller mode, pedal sets, pads ----
+  if (!state.padMap || typeof state.padMap !== 'object') state.padMap = {};
+  const padMap = state.padMap;
+  const PED_NAME = { clutch: '클러치', brake: '브레이크', gas: '엑셀' };
+  let padOk = typeof navigator.getGamepads === 'function', learn = null;
+  const pads = () => {
+    if (!padOk) return [];
+    try { return Array.prototype.filter.call(navigator.getGamepads() || [], Boolean); }
+    catch (e) { padOk = false; return []; }       // blocked by the page's frame
+  };
+  function padRead(m, list) {
+    if (!m || !(m.full - m.rest)) return 0;
+    const pad = list.find(g => g.index === m.pad) || list[0];
+    if (!pad) return 0;
+    const raw = m.t === 'b' ? (pad.buttons[m.i] ? pad.buttons[m.i].value : null) : (m.i < pad.axes.length ? pad.axes[m.i] : null);
+    if (raw == null) return 0;
+    const v = clamp((raw - m.rest) / (m.full - m.rest), 0, 1);
+    return v < 0.04 ? 0 : v;
+  }
+  function padStatus(msg) {
+    const list = pads();
+    $('padStatus').textContent = !padOk ? '이 브라우저나 이 페이지에서는 컨트롤러 입력을 쓸 수 없습니다.'
+      : learn ? PED_NAME[learn.p] + '로 쓸 키나 페달을 끝까지 눌렀다 떼세요…'
+      : msg ? msg
+      : !list.length ? '컨트롤러가 안 보입니다. 연결하고 이 페이지를 클릭한 뒤 컨트롤러 입력을 한 번 눌러 보세요.'
+      : '연결됨: ' + String(list[0].id).slice(0, 48);
+    document.querySelectorAll('[data-learn]').forEach(b => {
+      const m = padMap[b.dataset.learn];
+      b.textContent = PED_NAME[b.dataset.learn] + (m ? ': ' + (m.t === 'b' ? '버튼 ' : '축 ') + m.i : ' 지정');
+      b.setAttribute('aria-pressed', String(!!learn && learn.p === b.dataset.learn));
+    });
+  }
+  function learnStep(list) {
+    if (performance.now() > learn.until) { learn = null; padStatus('입력이 없어 취소했습니다.'); return; }
+    let best = null;
+    list.forEach(pad => {
+      const base = learn.base[pad.index];
+      if (!base) { learn.base[pad.index] = { a: Array.from(pad.axes), b: pad.buttons.map(x => x.value) }; return; }
+      pad.axes.forEach((v, i) => {
+        const d = v - (base.a[i] || 0);
+        if (Math.abs(d) > 0.6 && (!best || Math.abs(d) > best.d)) best = { d: Math.abs(d), m: { pad: pad.index, t: 'a', i, rest: base.a[i] || 0, full: d > 0 ? 1 : -1 } };
+      });
+      pad.buttons.forEach((b, i) => {
+        const d = b.value - (base.b[i] || 0);
+        if (d > 0.6 && (!best || d > best.d)) best = { d, m: { pad: pad.index, t: 'b', i, rest: 0, full: 1 } };
+      });
+    });
+    if (best) { const name = PED_NAME[learn.p]; padMap[learn.p] = best.m; learn = null; save(); padStatus(name + ' 지정 완료.'); }
+  }
+  function pollPad() {
+    const list = pads();
+    if (learn) { learnStep(list); return; }
+    let changed = false, active = false;
+    for (const p in gp) {
+      const v = padRead(padMap[p], list);
+      if (v !== gp[p]) { gp[p] = v; changed = true; }
+      if (v > 0.1) active = true;
+    }
+    if (active && !sim.running && mode === 'practice' && document.hasFocus()) start();
+    if (changed) syncPedals();
+  }
+  document.querySelectorAll('[data-learn]').forEach(b => b.addEventListener('click', () => {
+    learn = (learn && learn.p === b.dataset.learn) ? null : { p: b.dataset.learn, base: {}, until: performance.now() + 8000 };
+    padStatus();
+  }));
+  $('padClear').addEventListener('click', () => {
+    for (const p in gp) { delete padMap[p]; gp[p] = 0; }
+    learn = null; save(); syncPedals(); padStatus('지정을 지웠습니다.');
+  });
+  window.addEventListener('gamepadconnected', () => padStatus());
+  window.addEventListener('gamepaddisconnected', () => padStatus());
+  setInterval(() => { if (mode === 'practice' && !sim.running) pollPad(); }, 100);    // while paused; the frame loop polls when running
+  padStatus();
+
+  $('holdSpeed').addEventListener('change', e => { hold = e.target.checked; });
+  const setFall = v => {
+    state.fall = clamp(+v || 1, 0.3, 2);
+    $('fallRate').value = state.fall;
+    $('fallOut').textContent = '4,500rpm에서 초당 약 ' + fmt((700 + 4500 * 0.14) * state.fall) + ' rpm';
+  };
+  $('fallRate').addEventListener('input', e => { setFall(e.target.value); save(); });
+  setFall(state.fall);
+  const bindRate = (id, outId, key, label) => {
+    const set = v => { state[key] = clamp(+v || 1, 0.3, 2); $(id).value = state[key]; $(outId).textContent = label(state[key]); };
+    $(id).addEventListener('input', e => { set(e.target.value); save(); });
+    set(state[key]);
+  };
+  bindRate('gasRate', 'gasOut', 'gas', f => '블립 초당 약 ' + fmt(5000 * f) + ' rpm');
+  bindRate('brakeRate', 'brakeOut', 'brake', f => '감속 약 ' + (3.5 * f / 9.81).toFixed(2) + ' g');
+  const setVol = v => {
+    state.volume = clamp(Math.round(+v), 0, 100);
+    if (!isFinite(state.volume)) state.volume = 50;
+    $('volume').value = state.volume;
+    $('volOut').textContent = state.volume + '%';
+    if (master) master.gain.setTargetAtTime(volGain(), ac.currentTime, 0.02);
+  };
+  $('volume').addEventListener('input', e => { setVol(e.target.value); save(); });
+  setVol(state.volume == null ? 50 : state.volume);
+  $('turboSound').checked = !!state.turboSound;
+  $('turboSound').addEventListener('change', e => { state.turboSound = e.target.checked; save(); });
+  $('hideHints').checked = !!state.hideHints;
+  $('hideHints').addEventListener('change', e => { state.hideHints = e.target.checked; save(); drawPractice(); });
+
+  // ---- events ----
+  const setSpeed = v => { state.speed = Math.min(260, Math.max(5, Math.round(v))); render(); save(); };
+  $('speed').addEventListener('input', e => setSpeed(+e.target.value));
+  $('speedDown').addEventListener('click', () => setSpeed(state.speed - 5));
+  $('speedUp').addEventListener('click', () => setSpeed(state.speed + 5));
+  $('rpmIn').addEventListener('input', e => setSpeed(+e.target.value / perKmh(state.from)));
+
+  function readSetup() {
+    const next = JSON.parse(JSON.stringify(cfg));
+    let ok = true;
+    const take = (id, set, min, max) => {
+      const el = $(id), n = parseFloat(el.value);
+      const good = isFinite(n) && n >= min && n <= max;
+      el.setAttribute('aria-invalid', String(!good));
+      if (good) set(n); else ok = false;
+    };
+    for (let i = 1; i <= 6; i++) take('g' + i, n => next.gears[i - 1] = n, 0.3, 6);
+    take('fdLow', n => next.fdLow = n, 1.5, 7);
+    take('fdHigh', n => next.fdHigh = n, 1.5, 7);
+    take('tw', n => next.tw = n, 135, 355);
+    take('ta', n => next.ta = n, 20, 80);
+    take('rim', n => next.rim = n, 13, 23);
+    take('redline', n => next.redline = n, 4000, 8000);
+    if (ok) { cfgs[car] = cfg = next; save(); rebuildAll(); }
+  }
+  ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'fdLow', 'fdHigh', 'tw', 'ta', 'rim', 'redline'].forEach(id => $(id).addEventListener('change', readSetup));
+
+  $('calApply').addEventListener('click', () => {
+    const g = +$('calGear').value, v = parseFloat($('calSpeed').value), r = parseFloat($('calRpm').value);
+    const msg = $('calMsg');
+    if (!(v > 0) || !(r > 0)) { msg.textContent = '속도와 계기판 rpm을 모두 넣어 주세요.'; return; }
+    const roll = v * 1000 / 60 * overall(g) / (r * Math.PI * diameterM());
+    if (roll < 0.88 || roll > 1.08) { msg.textContent = '계산값과 ' + Math.round(Math.abs(1 - roll / cfg.roll) * 100) + '% 차이가 납니다. 단, 속도, rpm을 다시 확인해 주세요.'; return; }
+    cfg.roll = roll; save(); rebuildAll();
+    msg.textContent = '보정했습니다. ' + g + '단 ' + v + 'km/h = ' + fmt(rpmAt(g, v)) + 'rpm';
+  });
+  $('resetBtn').addEventListener('click', () => {
+    cfgs[car] = cfg = clone(CARS[car]); save(); fillSetup(); rebuildAll();
+    $('calMsg').textContent = '순정값으로 되돌렸습니다.';
+  });
+
+  // ---- boot ----
+  buildGearButtons('fromGears', 'from');
+  buildGearButtons('toGears', 'to');
+  buildLadder();
+  fillSetup();
+  hold = $('holdSpeed').checked;
+  sim.rpm = clamp(sim.v * perKmh(sim.gear), IDLE, MAXRPM);
+  setResult('none', '준비', 'J로 감속하면서 Space를 밟고, 3을 누르고, K를 짧게 쳐서 바늘을 주황 삼각형에 맞춘 뒤 Space를 떼세요.');
+  renderLog();
+  setHint();
+  rebuildAll();
+  setMode(location.hash === '#calc' ? 'calc' : 'practice');
+
+  // ---- 폰 게이지 앱 브리지: tools/can_sim.py가 이 페이지를 띄웠을 때만 켜짐 ----
+  (function phoneBridge() {
+    if (!/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return;
+    $('phoneBox').hidden = false;
+    let sending = true, auto = false, busy = false;
+    const post = (path, body) => fetch(path, { method: 'POST', body: JSON.stringify(body) }).catch(() => {});
+    const sendBtn = $('phoneSend'), autoBtn = $('autoBtn');
+    sendBtn.addEventListener('click', () => {
+      sending = !sending;
+      sendBtn.setAttribute('aria-pressed', String(sending));
+      sendBtn.textContent = sending ? '페달 값 보내는 중' : '보내기 멈춤';
+    });
+    autoBtn.addEventListener('click', () => {
+      auto = !auto;
+      autoBtn.setAttribute('aria-pressed', String(auto));
+      autoBtn.textContent = auto ? '자동 테스트 끄기' : '자동 테스트 켜기';
+      $('autoBox').hidden = !auto;
+      post('/mode', { auto });
+    });
+    const err = $('autoErr');
+    const showErr = () => { $('autoErrOut').textContent = (+err.value > 0 ? '+' : '') + err.value + ' rpm'; };
+    err.addEventListener('input', showErr); showErr();
+    $('autoDown').addEventListener('click', () => post('/action', { name: 'downshift', arg: +err.value }));
+    $('autoRed').addEventListener('click', () => post('/action', { name: 'redline', arg: 0 }));
+    setInterval(async () => {
+      if (sending && !auto && !busy) {
+        busy = true;
+        await post('/page', {
+          rpm: sim.stalled ? 0 : sim.rpm, speed: sim.v, gear: sim.gear,
+          clutch: sim.keys.clutch, brake: sim.br * 100, throttle: sim.th * 100,
+          boost: -0.4 + 1.5 * sim.boost
+        });
+        busy = false;
+      }
+    }, 20);
+    setInterval(async () => {
+      try {
+        const s = await (await fetch('/state')).json();
+        $('phoneStat').textContent = s.connected ? '폰 연결됨' : '폰 안 됨';
+        $('phoneStat').style.color = s.connected ? 'var(--ok)' : 'var(--danger)';
+      } catch (e) { $('phoneStat').textContent = '시뮬레이터 꺼짐'; }
+    }, 500);
+  })();
+})();
+</script>
+</body>
+</html>
