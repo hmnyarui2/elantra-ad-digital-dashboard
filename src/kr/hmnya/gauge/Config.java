@@ -28,7 +28,6 @@ public final class Config {
     /** 같은 단(또는 중립) 판정이 이 시간 동안 유지돼야 화면 기어 표시를 바꿈 (ms) */
     public static final int GEAR_HOLD_MS = 400;
     /** 이 rpm 아래 + 액셀 안 밟음 = 공회전 (냉간 시 공회전이 높으면 올릴 것) */
-    public static final float IDLE_MAX_RPM = 1200f;
 
     // ---- CAN 신호 해석 ----
     /** EMS12 CLU_ACK 비트가 1일 때 클러치를 밟은 상태인지 (실차 확인 후 뒤집을 수 있음) */
@@ -83,7 +82,13 @@ public final class Config {
     public static final int LOCK_STABLE_MS = 300;        // 업·같은 단: 이만큼 계속 맞고 비율이 1.5% 안에서 안정해야 연결
     public static final int LOCK_STABLE_DOWN_MS = 100;   // 다운: 0.1초면 연결 (연속 다운 잡기)
     public static final float LOCK_IDLE_MARGIN = 300f;   // 공회전 + 이 값 아래 + 액셀 0이면 중립으로 보고 연결 아님
-    public static final float LOCK_IDLE_FALLBACK = 1200f;// 공회전을 아직 못 쟀을 때 쓰는 기준
+    public static final float IDLE_WARM_GUESS = 750f;    // 공회전 못 쟀을 때 추정: 수온 70°C 이상 (실측 예열 후 680~710)
+    public static final float IDLE_COLD_GUESS = 1100f;   //                         수온 70°C 미만
+    public static final float IDLE_BAND_RPM = 120f;
+    public static final float NEUTRAL_MIN_DSPD = 0.5f;   // 중립 판단: 1.5초 사이 속도가 이만큼(km/h) 넘게 변해야 (저속 크리핑 센서 흔들림 무시)
+    public static final int NEUTRAL_NOMATCH_MS = 1000;   // 중립 판단: 어느 단과도 안 맞는 게 이만큼 계속돼야 (말타기 출렁임 무시)      // 공회전 ±이 범위면 "공회전에 붙어 있음" (기어 표시 중립 판단)
+    public static final float UP_FAST_THROTTLE = 5f;     // 업시프트 빠른 판정: 액셀이 이 % 넘을 때만
+    public static final int UP_FAST_EXTRA_MS = 150;      // 0.1초 연결 확인 후 이만큼 더 기다렸다 판정 (접점 데이터 확보)
 
     // ---- 접점 찾기 (자유 감소 직선에서 벗어나는 지점) ----
     public static final int BITE_FIT_MS = 200;        // 직전 이만큼을 직선으로 맞춤

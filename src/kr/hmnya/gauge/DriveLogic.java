@@ -51,6 +51,14 @@ public final class DriveLogic implements CanDecoder.Listener {
     private long throttleHighMs;            // 액셀을 마지막으로 15% 넘게 밟은 시각 (업시프트 의도 판단)
     private boolean upIntent;
     private float idleRpm = 0;              // 정차 중 측정한 공회전 rpm (0 = 아직 모름)
+    private long upFastMs = 0;              // 업시프트 빠른 연결 확인 시각 (액셀 밟고 0.1초 연결)
+    private int upFastGear = 0;
+
+    /** 지금 공회전 rpm: 정차 중 잰 값, 아직 못 쟀으면 수온으로 추정 (예열 후 약 700) */
+    private float idleNow() {
+        if (idleRpm > 0) return idleRpm;
+        return s.coolantC >= 70 ? Config.IDLE_WARM_GUESS : Config.IDLE_COLD_GUESS;
+    }
     public volatile Shot lastShot;          // 최근 결과 (UI가 3초간 표시)
     /** 화면 기어: -2 후진, -1 클러치 밟음, 0 중립, 1~6 단. 판정이 GEAR_HOLD_MS 동안 유지될 때만 바뀜 */
     public volatile int displayGear = 0;
@@ -167,13 +175,18 @@ public final class DriveLogic implements CanDecoder.Listener {
     private float ratioEma = 0;
     private long badSince = 0;
     // 주행 중 중립 판정용: 0.1초마다 비율 기록 (1초 전과 비교)
-    private final float[] ratioHist = new float[16];
+    private final float[] ratioHist = new float[16], spdHist = new float[16], rpmHist = new float[16];
+    private float spdEma = 0, rpmEma = 0;
+    private long noMatchSince = 0;          // 공회전+액셀 0인데 어느 단과도 안 맞기 시작한 시각 (말타기 순간 튐 걸러냄)
     private int histIdx = 0;
     private long histLast = 0;
     private boolean coastN = false;
 
     private void resetRatio() {
         ratioEma = 0;
+        spdEma = 0;
+        rpmEma = 0;
+        noMatchSince = 0;
         histIdx = 0;
         coastN = false;
     }
@@ -202,33 +215,56 @@ public final class DriveLogic implements CanDecoder.Listener {
             // rpm·속도 비를 부드럽게 (약 0.05~0.1초)
             float r = spd / (rpm / 1000f);
             ratioEma = ratioEma == 0 ? r : ratioEma + 0.1f * (r - ratioEma);
+            spdEma = spdEma == 0 ? spd : spdEma + 0.1f * (spd - spdEma);
+            rpmEma = rpmEma == 0 ? rpm : rpmEma + 0.1f * (rpm - rpmEma);
             if (now - histLast >= 100) {
                 ratioHist[histIdx & 15] = ratioEma;
+                spdHist[histIdx & 15] = spdEma;
+                rpmHist[histIdx & 15] = rpmEma;
                 histIdx++;
                 histLast = now;
             }
-            // 1.5초 동안 비율이 얼마나 변했나. 기어가 물려 있으면 거의 일정(1% 안), 중립이면 rpm은 공회전 고정인데 속도만 변함
-            float old = histIdx > 15 ? ratioHist[(histIdx - 16) & 15] : 0;
-            float drift = old > 0 ? (float) Math.abs(Math.log(ratioEma / old)) : 0;
-            boolean idleNoGas = rpm < Config.IDLE_MAX_RPM && s.throttlePct < 3;
+            // 1.5초 전과 비교: 기어가 물려 있으면 rpm이 속도를 같은 비율로 따라감, 중립이면 rpm은 공회전 고정인데 속도만 변함
+            boolean have15 = histIdx > 15;
+            float old = have15 ? ratioHist[(histIdx - 16) & 15] : 0;
+            float dSpd = have15 ? (float) Math.abs(Math.log(spdEma / spdHist[(histIdx - 16) & 15])) : 0;
+            float dRpm = have15 ? (float) Math.abs(Math.log(rpmEma / rpmHist[(histIdx - 16) & 15])) : 0;
+            float idle = idleNow();
+            boolean idleNoGas = Math.abs(rpm - idle) < Config.IDLE_BAND_RPM && s.throttlePct < 3;
+            float spdOld = have15 ? spdHist[(histIdx - 16) & 15] : spdEma;
+            // 중립 특징: 속도는 2% 이상 + 0.5km/h 이상 변했는데 rpm은 거의 그대로 (저속 센서 흔들림은 0.5km/h 못 넘음)
+            boolean rpmFlatSpeedMoves = have15 && dSpd > 0.02f && Math.abs(spdEma - spdOld) >= Config.NEUTRAL_MIN_DSPD
+                    && dRpm < 0.015f && dRpm < dSpd * 0.5f;
+            boolean rpmTracksSpeed = have15 && dSpd > 0.02f && Math.abs(dRpm - dSpd) < 0.01f;           // 기어 특징
 
             if (coastN) {
-                // 중립 유지. 다시 기어로 보는 건: 비율이 1초간 일정 + 어느 단과 맞음 + rpm이 공회전보다 확실히 높음
-                // (보통은 클러치 밟았다 떼면서 자연스럽게 풀림)
-                boolean back = old > 0 && drift < 0.015f && nearestGear(ratioEma) > 0
-                        && rpm > Config.IDLE_MAX_RPM + 200;
+                // 중립 유지. 다시 단으로: rpm이 공회전 범위를 벗어나고 0.5초 동안 한 단과 맞음 (클러치 밟았다 떼면 자연히 풀림)
+                float old5 = histIdx > 5 ? ratioHist[(histIdx - 6) & 15] : 0;
+                float drift5 = old5 > 0 ? (float) Math.abs(Math.log(ratioEma / old5)) : 1;
+                boolean back = !idleNoGas && rpm > idle + Config.IDLE_BAND_RPM
+                        && nearestGear(ratioEma) > 0 && drift5 < 0.015f;
                 if (!back) { displayGear = 0; gearCand = 0; return; }
                 coastN = false;
-            } else if (idleNoGas && ((old > 0 && drift > 0.03f) || (histIdx > 5 && nearestGear(ratioEma) == 0))) {
-                // 주행 중 중립: 공회전 rpm인데 비율이 3% 넘게 흘러가거나, 어느 단과도 안 맞음
+            }
+            // 어느 단과도 안 맞음: 1초 넘게 계속일 때만 중립 근거로 씀 (말타기 출렁임은 0.3~0.5초 주기라 못 넘음)
+            boolean noMatch = idleNoGas && histIdx > 5 && nearestGear(ratioEma) == 0;
+            if (!noMatch) noMatchSince = 0;
+            else if (noMatchSince == 0) noMatchSince = now;
+            boolean noMatchLong = noMatch && now - noMatchSince >= Config.NEUTRAL_NOMATCH_MS;
+            if (idleNoGas && (rpmFlatSpeedMoves || noMatchLong)) {
+                // 주행 중 중립: 공회전 rpm에 붙어 있는데 속도만 변하거나, 1초 넘게 어느 단과도 안 맞음
                 coastN = true;
                 displayGear = 0;
                 gearCand = 0;
                 return;
             }
             cand = nearestGear(ratioEma);
-            // 클러치 떼자마자 공회전 rpm인데 3단 이상과 맞는 건 중립일 가능성이 큼 → 1.5초 지켜보고 판단
-            if (idleNoGas && old == 0 && cand >= 3) return;
+            // 공회전 rpm인데 3단 이상과 맞음: 3단 이상이 공회전으로 굴러가는 건 드묾 → 처음 1.5초는 지켜보고,
+            // 그 뒤에도 rpm이 속도를 따라 움직이는 게 안 보이면 중립
+            if (idleNoGas && cand >= 3) {
+                if (!have15) return;
+                if (!rpmTracksSpeed) { coastN = true; displayGear = 0; gearCand = 0; return; }
+            }
             if (cand == 0) {
                 // 어느 단과도 안 맞음 (반클러치·휠스핀·순간 튐) → 1.5초 넘게 계속될 때만 중립
                 if (badSince == 0) badSince = now;
@@ -321,6 +357,8 @@ public final class DriveLogic implements CanDecoder.Listener {
                 }
                 if (!clutch) {
                     releaseMs = now;
+                    upFastMs = 0;
+                    upFastGear = 0;
                     st = St.SETTLING;
                 }
                 if (spd < 5) { st = St.IDLE; targetRpm = 0; }
@@ -332,9 +370,18 @@ public final class DriveLogic implements CanDecoder.Listener {
                     st = St.IDLE;
                     break;
                 }
-                // 다운(더 낮은 단)은 0.1초만 안정되면 연결, 업·같은 단은 0.3초 (중립 오인식 방지)
+                // 다운(더 낮은 단)은 0.1초만 안정되면 연결.
+                // 업은 액셀을 밟고 있으면 0.1초 연결 확인 → 접점 데이터가 다 쌓이게 0.15초 더 기다렸다 판정
+                // (중립에서 액셀을 밟으면 rpm이 혼자 움직여 0.1초 안정을 못 넘음). 액셀 안 밟은 업·같은 단은 0.3초
                 int g = lockedGear(now, Config.LOCK_STABLE_DOWN_MS);
-                if (g == 0 || g >= gearBefore) g = lockedGear(now, Config.LOCK_STABLE_MS);
+                if (g != 0 && g > gearBefore && gearBefore != 0 && s.throttlePct > Config.UP_FAST_THROTTLE && upFastMs == 0) {
+                    upFastMs = now;
+                    upFastGear = g;
+                }
+                if (upFastMs != 0) {
+                    if (now - upFastMs < Config.UP_FAST_EXTRA_MS) break;
+                    g = upFastGear;
+                } else if (g == 0 || g >= gearBefore) g = lockedGear(now, Config.LOCK_STABLE_MS);
                 if (g != 0) {
                     if (g != gearBefore && gearBefore != 0) analyze(now, g);   // 다운·업 모두 (같은 단이면 판정 안 함)
                     stableRatio = rpm / spd;
@@ -352,7 +399,7 @@ public final class DriveLogic implements CanDecoder.Listener {
     private int lockedGear(long now, int windowMs) {
         if (bN < 4) return 0;
         int i1 = (bN - 1) % BUF;
-        float idleLim = idleRpm > 0 ? idleRpm + Config.LOCK_IDLE_MARGIN : Config.LOCK_IDLE_FALLBACK;
+        float idleLim = idleNow() + Config.LOCK_IDLE_MARGIN;
         if (bRpm[i1] < idleLim && bThr[i1] < 5) return 0;   // 공회전 근처 + 액셀 0 = 중립일 가능성
         int g = 0, cnt = 0;
         float rMin = Float.MAX_VALUE, rMax = 0;

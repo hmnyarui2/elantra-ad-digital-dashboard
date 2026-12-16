@@ -15,6 +15,15 @@ cd "$(dirname "$0")"
 : "${BT:=$SDK/build-tools/34.0.0}"
 export JAVA_HOME PATH="$JAVA_HOME/bin:$PATH"   # apksigner 등이 PATH의 java를 씀
 
+# 소스를 GitHub에 커밋·푸시 (잔디 + 변경 기록). 폴더가 git 저장소일 때만, 아니면 건너뜀
+git_save() {
+  [ -d .git ] || return 0
+  git add -A
+  if git diff --cached --quiet; then echo "(커밋할 변경 없음)"; else git commit -q -m "$1"; fi
+  git push -q origin main || { echo "푸시 실패: 인터넷 또는 'gh auth setup-git' 확인"; return 1; }
+  echo "커밋·푸시: $1"
+}
+
 # 버전: VERSION 파일 (주.기능.패치, 예: 1.2.1). 테스트 빌드는 "1.2.1-dev"
 #   ./build.sh release feat "msg"  → 계기판 기능 추가: 1.2.1 → 1.3.0
 #   ./build.sh release fix  "msg"  → 버그 수정·편의성: 1.2.1 → 1.2.2
@@ -108,6 +117,7 @@ if [ "$1" = "fw-flash" ] || [ "$1" = "fw-release" ]; then
     OLD=$(gh release view firmware --repo "$REPO" --json body -q .body 2>/dev/null || true)
     NOTES=$(printf -- '- **%s** %s · 앱 %s+\n%s' "$CODE" "${MSG:-(메모 없음)}" "$APPVER" "$OLD")
     gh release edit firmware --repo "$REPO" --notes "$NOTES" >/dev/null
+    git_save "Firmware $CODE: ${MSG:-update}" || true
     echo "릴리스 완료: $CODE ${MSG:+($MSG)} → 동글이 정차 중 Wi-Fi 잡으면 업데이트 (시리얼에서 'ota'로 바로 확인 가능)"
   fi
   exit 0
@@ -173,8 +183,13 @@ if [ "$1" = "release" ]; then
   REPO=hmnyarui2/elantra-ad-digital-dashboard
   command -v gh >/dev/null || { echo "gh가 없어요: brew install gh && gh auth login"; exit 1; }
   printf '{"code":%s,"name":"%s"}\n' "$VCODE" "$VNAME" > build/version.json
-  gh release create "v$VCODE" build/avante-gauge.apk build/version.json \
-    --repo "$REPO" --title "$VNAME" --notes "${MSG:-게이지 앱 $VNAME}" --latest
-  echo "$VNAME" > VERSION   # 릴리스 성공했을 때만 번호 올림
+  # 새 번호를 VERSION에 적고 소스와 같이 커밋·푸시 → 그 커밋으로 릴리스. 실패하면 번호 되돌림
+  echo "$VNAME" > VERSION
+  if ! git_save "$VNAME: ${MSG:-release}"; then echo "$APPVER" > VERSION; exit 1; fi
+  if ! gh release create "v$VCODE" build/avante-gauge.apk build/version.json \
+      --repo "$REPO" --target main --title "$VNAME" --notes "${MSG:-게이지 앱 $VNAME}" --latest; then
+    echo "릴리스 실패. 소스 커밋은 올라갔고 VERSION은 $VNAME 상태 → 다시 하려면: echo $APPVER > VERSION 후 재실행"
+    exit 1
+  fi
   echo "릴리스 완료: $VNAME ${MSG:+($MSG)} → 폰이 인터넷 잡히면 1~10분 안에 업데이트 알림"
 fi
