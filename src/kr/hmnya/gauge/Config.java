@@ -69,6 +69,8 @@ public final class Config {
     // ---- RPM 바 단 위치 표시 ----
     public static final int GEAR_LIMIT_MARGIN = 300;     // 경고 rpm보다 이만큼 낮아야 "넣을 수 있는 단"
     public static final float GEAR_MARK_MIN_RPM = 1000f; // 이 아래 단은 안 보임 (공회전 근처, 넣으면 덜덜거림)
+    public static final float GEAR_MARK_FADE_OUT_RPM = 300f;  // 한계(경고-300)보다 이만큼 아래부터 단 표시가 서서히 사라짐
+    public static final float RPM_SEG_HYST = 25f;             // RPM 바 칸 켜짐/꺼짐 여유 (끝 칸 깜빡임 방지)
     public static final float GEAR_MARK_FADE_RPM = 1200f;// 여기서부터 흐려지기 시작
     public static final float ECO_MIN_RPM = 1500f;       // 연비 단: 이 rpm 이상인 가장 높은 단 (최대 토크 시작점)
 
@@ -84,9 +86,9 @@ public final class Config {
     public static final float LOCK_IDLE_MARGIN = 300f;   // 공회전 + 이 값 아래 + 액셀 0이면 중립으로 보고 연결 아님
     public static final float IDLE_WARM_GUESS = 750f;    // 공회전 못 쟀을 때 추정: 수온 70°C 이상 (실측 예열 후 680~710)
     public static final float IDLE_COLD_GUESS = 1100f;   //                         수온 70°C 미만
-    public static final float IDLE_BAND_RPM = 120f;
+    public static final float IDLE_BAND_RPM = 120f;      // 공회전 ±이 범위면 "공회전에 붙어 있음" (기어 표시 중립 판단)
     public static final float NEUTRAL_MIN_DSPD = 0.5f;   // 중립 판단: 1.5초 사이 속도가 이만큼(km/h) 넘게 변해야 (저속 크리핑 센서 흔들림 무시)
-    public static final int NEUTRAL_NOMATCH_MS = 1000;   // 중립 판단: 어느 단과도 안 맞는 게 이만큼 계속돼야 (말타기 출렁임 무시)      // 공회전 ±이 범위면 "공회전에 붙어 있음" (기어 표시 중립 판단)
+    public static final int NEUTRAL_NOMATCH_MS = 1000;   // 중립 판단: 어느 단과도 안 맞는 게 이만큼 계속돼야 (말타기 출렁임 무시)
     public static final float UP_FAST_THROTTLE = 5f;     // 업시프트 빠른 판정: 액셀이 이 % 넘을 때만
     public static final int UP_FAST_EXTRA_MS = 150;      // 0.1초 연결 확인 후 이만큼 더 기다렸다 판정 (접점 데이터 확보)
 

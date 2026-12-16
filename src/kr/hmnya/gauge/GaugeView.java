@@ -397,7 +397,9 @@ public final class GaugeView extends View {
             int v = i * 100;
             if (i > 0) x += (i % 10 == 0) ? gl : gs;
             segX[i] = x;
-            boolean on = v < rpm;
+            // 히스테리시스: 켜질 땐 +25, 꺼질 땐 −25rpm 넘어야 바뀜 → 경계에서 rpm이 조금 흔들려도 끝 칸이 안 깜빡임
+            boolean on = segLit[i] ? rpm > v - Config.RPM_SEG_HYST : rpm > v + Config.RPM_SEG_HYST;
+            segLit[i] = on;
             int col;
             if (v >= redStart) col = on ? RED : RED_OFF;
             else if (v >= redStart - 1000) col = on ? AMBER : SEG_OFF;
@@ -408,7 +410,7 @@ public final class GaugeView extends View {
             if (gk != 0) {
                 // 단 위치 칸: 너비는 같게, 위아래로 조금 길게 + 역할 색
                 int rc = gearRoleColor(gk, cur, pow, eco);
-                rect(c, x, 64, sw, 74, 3, withAlpha(rc, gearFade(gr[gk - 1])));
+                rect(c, x, 64, sw, 74, 3, withAlpha(rc, gearFade(gr[gk - 1], lim)));
             }
             x += sw;
         }
@@ -424,11 +426,15 @@ public final class GaugeView extends View {
         int[] mg = new int[nG];
         float[] mcx = new float[nG], mbx = new float[nG];
         for (int i = 0; i < n; i++) if (segGear[i] != 0) { mg[mc] = segGear[i]; mcx[mc] = segX[i] + sw / 2; mbx[mc] = mcx[mc]; mc++; }
+        // 상자 간격 = 80px 또는 양쪽 rpm 숫자 폭 + 12px 중 큰 값 (숫자끼리 붙지 않게)
+        float[] lw = new float[nG];
+        for (int j = 0; j < mc; j++) lw[j] = width(fmtInt(Math.round(gr[mg[j] - 1] / 10f) * 10), 28, subNum);
         for (int it = 0; it < 40; it++) {
             boolean moved = false;
             for (int j = 1; j < mc; j++) {
+                float need = Math.max(GEAR_BOX_GAP, (lw[j] + lw[j - 1]) / 2 + 12);
                 float d = mbx[j] - mbx[j - 1];
-                if (d < GEAR_BOX_GAP - 0.5f) { float pz = (GEAR_BOX_GAP - d) / 2; mbx[j] += pz; mbx[j - 1] -= pz; moved = true; }
+                if (d < need - 0.5f) { float pz = (need - d) / 2; mbx[j] += pz; mbx[j - 1] -= pz; moved = true; }
             }
             for (int j = 0; j < mc; j++) mbx[j] = Math.max(40, Math.min(W - 40, mbx[j]));
             if (!moved) break;
@@ -436,7 +442,7 @@ public final class GaugeView extends View {
         for (int j = 0; j < mc; j++) {
             int gk = mg[j];
             int rc = gearRoleColor(gk, cur, pow, eco);
-            int a = gearFade(gr[gk - 1]);
+            int a = gearFade(gr[gk - 1], lim);
             float cx = mbx[j];
             if (Math.abs(cx - mcx[j]) > 2) {
                 p.setColor(withAlpha(rc, a));
@@ -447,7 +453,7 @@ public final class GaugeView extends View {
             textVC(c, String.valueOf(gk), cx, 183, 38, withAlpha(gearRoleText(gk, cur, pow, eco), a), bigNum, Paint.Align.CENTER);
             int rr = Math.round(gr[gk - 1] / 10f) * 10;
             int lc = rc == OTHER_COL ? 0xFFC9D1D9 : rc;
-            text(c, fmtInt(rr), cx, 244, 28, withAlpha(lc, a), subNum, Paint.Align.CENTER);
+            text(c, fmtInt(rr), cx, 236, 28, withAlpha(lc, a), subNum, Paint.Align.CENTER);   // 페달 값과 안 겹치게 244→236
         }
 
         // ---- 기어: 둥근 상자 (현재 단 역할 색) + 어두운 숫자 ----
@@ -509,7 +515,7 @@ public final class GaugeView extends View {
     }
 
     private void pedal(Canvas c, float x, float frac, int color, String val, String label) {
-        text(c, val, x + 60, 268, 36, WHITE, subNum, Paint.Align.CENTER);
+        text(c, val, x + 60, 274, 36, WHITE, subNum, Paint.Align.CENTER);   // 단 표시 숫자와 안 겹치게 268→274
         float top = 280, h = 210;
         rect(c, x, top, 120, h, 12, TRACK);
         frac = Math.max(0, Math.min(1, frac));
@@ -520,7 +526,8 @@ public final class GaugeView extends View {
     // 단 위치 칸 역할 색
     private static final int CUR_COL = 0xFF9ED8F5, NEXT_COL = 0xFFD4EC9E, POW_COL = 0xFFFFE45C,
             ECO_COL = 0xFF34D399, OTHER_COL = 0xFF5A636C;
-    private static final float GEAR_BOX_GAP = 80f;   // 단 상자끼리 최소 간격(px)
+    private static final float GEAR_BOX_GAP = 80f;
+    private final boolean[] segLit = new boolean[Config.RPM_MAX / 100];   // RPM 바 칸 켜짐 상태 (히스테리시스용)   // 단 상자끼리 최소 간격(px)
 
     /** 현재 단: 최대출력 > 연비 > 하늘. 나머지: 최대출력 > 바로 아랫단 > 연비 > 회색 */
     private static int gearRoleColor(int g, int cur, int pow, int eco) {
@@ -541,9 +548,11 @@ public final class GaugeView extends View {
     }
 
     /** 1,200 → 1,000rpm 사이에서 서서히 투명해짐 */
-    private static int gearFade(float rpm) {
-        if (rpm >= Config.GEAR_MARK_FADE_RPM) return 255;
-        float f = (rpm - Config.GEAR_MARK_MIN_RPM) / (Config.GEAR_MARK_FADE_RPM - Config.GEAR_MARK_MIN_RPM);
+    /** 단 위치 표시 투명도: 1,000~1,200rpm에서 서서히 나타나고, (한계 − 300)~한계에서 서서히 사라짐 */
+    private static int gearFade(float rpm, int lim) {
+        float in = (rpm - Config.GEAR_MARK_MIN_RPM) / (Config.GEAR_MARK_FADE_RPM - Config.GEAR_MARK_MIN_RPM);
+        float out = (lim - rpm) / Config.GEAR_MARK_FADE_OUT_RPM;
+        float f = Math.min(1, Math.min(in, out));
         return Math.max(0, Math.min(255, Math.round(f * 255)));
     }
 
