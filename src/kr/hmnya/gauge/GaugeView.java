@@ -53,11 +53,14 @@ public final class GaugeView extends View {
     private final Path path = new Path();
     private final GestureDetector gestures;
 
-    private int screen = 0;          // 0 주행, 1 오늘 요약, 2 레브매칭 기록, 3 CAN 진단
+    private static final int SCR_DRIVE = 0, SCR_DRIVE2 = 1, SCR_SUM = 2, SCR_REC = 3, SCR_CAN = 4;
+    private int screen = SCR_DRIVE;
+    /** 주행 화면(1·2): 상태바 평소 숨김 */
+    private boolean driveScreen() { return screen == SCR_DRIVE || screen == SCR_DRIVE2; }
     private boolean mirror = false;  // HUD 반사용 좌우 반전
     private float scale = 1, ox = 0, oy = 0;
 
-    private static final String[] TABS = {"주행", "오늘 요약", "레브매칭 기록", "CAN"};
+    private static final String[] TABS = {"주행", "주행 2", "오늘 요약", "레브매칭 기록", "CAN"};
     private final float[] tabX = new float[TABS.length + 1];
     private String version = "?";
 
@@ -92,7 +95,7 @@ public final class GaugeView extends View {
         if (mirror) x = W - x;
         if (y < 70) {
             long now = System.currentTimeMillis();
-            if (screen == 0 && !headerVisible(now)) {   // 숨겨진 상태바 → 먼저 보여 주기만
+            if (driveScreen() && !headerVisible(now)) {   // 숨겨진 상태바 → 먼저 보여 주기만
                 headerUntil = now + HEADER_SHOW_MS;
                 invalidate();
                 return;
@@ -100,15 +103,19 @@ public final class GaugeView extends View {
             headerUntil = now + HEADER_SHOW_MS;
             for (int i = 0; i < TABS.length; i++) if (x >= tabX[i] && x < tabX[i + 1]) {
                 screen = i;
-                host.setDiag(screen == 3);
+                host.setDiag(screen == SCR_CAN);
                 invalidate();
                 return;
             }
             return;
         }
-        if (screen == 0 && y >= 540 && x >= 1104) { showLatG = !showLatG; return; }   // TPMS ↔ 횡G
-        if (screen == 2 && y >= 90 && y < 200 && x >= 36 && x < 236) { recUp = !recUp; return; }   // 다운 ↔ 업
-        if (screen == 2 && y >= DEL_Y && y < DEL_Y + DEL_H && x < DEL_X + DEL_W) {   // 로그 삭제 (두 번 눌러야)
+        if (screen == SCR_DRIVE && y >= 540 && x >= 1104) { showLatG = !showLatG; return; }   // TPMS ↔ 횡G
+        if (screen == SCR_DRIVE2 && x >= G_BTN_X && x < G_BTN_X + G_BTN_W && y >= G_BTN_Y - 16 && y < G_BTN_Y + G_BTN_H + 16) {
+            gMode = !gMode;   // 왼쪽 4칸: 엔진 값 ↔ G 값
+            return;
+        }
+        if (screen == SCR_REC && y >= 90 && y < 200 && x >= 36 && x < 236) { recUp = !recUp; return; }   // 다운 ↔ 업
+        if (screen == SCR_REC && y >= DEL_Y && y < DEL_Y + DEL_H && x < DEL_X + DEL_W) {   // 로그 삭제 (두 번 눌러야)
             long now = System.currentTimeMillis();
             boolean armed = now - logDelArmMs < 3000;
             if (armed && x >= DEL_X - 80) {
@@ -121,7 +128,7 @@ public final class GaugeView extends View {
             }
             return;
         }
-        if (screen == 3 && y >= 84 && y < 136) {
+        if (screen == SCR_CAN && y >= 84 && y < 136) {
             if (x >= diagBtn[0] && x < diagBtn[1]) diag.clearChanges();
             else if (x >= diagBtn[2] && x < diagBtn[3]) diag.mark();
             else if (x >= diagBtn[4] && x < diagBtn[5]) diag.toggleLog();
@@ -132,7 +139,7 @@ public final class GaugeView extends View {
                 s.dongleOta = 0;   // 이전 결과(예: 최신) 지우고 새 응답 기다림
                 dongleReqOk = host.dongleUpdate();
             }
-        } else if (screen == 3 && y >= 150) {
+        } else if (screen == SCR_CAN && y >= 150) {
             diagPage = (diagPage + 1) % Math.max(1, diagPages);   // 표 누르면 다음 쪽
         }
     }
@@ -151,9 +158,10 @@ public final class GaugeView extends View {
         boolean stale = now - s.lastFrameMs > Config.STALE_MS;
         lastStale = stale;
         headerMsg(now);   // 알림 바뀜 추적 (상태바 자동 표시용)
-        if (screen == 0) {
+        if (driveScreen()) {
             // 주행: 상태바는 평소 숨김 → 그 자리에 RPM 1,000 단위 숫자. 탭·알림·신호 끊김 때만 위에 덮어서 표시
-            drive(c, now, stale);
+            if (screen == SCR_DRIVE) drive(c, now, stale);
+            else drive2(c, now);
             if (headerVisible(now)) { rect(c, 0, 0, W, 64, 0, BG); header(c, stale); }
             else {
                 p.setColor(host.sourceOk() ? GREEN : RED);
@@ -161,8 +169,8 @@ public final class GaugeView extends View {
             }
         } else {
             header(c, stale);
-            if (screen == 1) summary(c);
-            else if (screen == 2) records(c);
+            if (screen == SCR_SUM) summary(c);
+            else if (screen == SCR_REC) records(c);
             else diagScreen(c, now);
         }
 
@@ -490,6 +498,220 @@ public final class GaugeView extends View {
         bigTile(c, 748, 338, "부스트 bar", fmt(s.boostBar, 2), false);
         if (showLatG) bigTile(c, 1104, 340, "횡G", fmt(Float.isNaN(s.latG) ? Float.NaN : Math.abs(s.latG), 2), false);
         else tpmsTile(c, 1104, 340, now);
+    }
+
+    // ---------------- 주행 2: G 원 + 세로 RPM 쐐기 ----------------
+    private static final float G_BTN_X = 372, G_BTN_Y = 640, G_BTN_W = 150, G_BTN_H = 48;
+    private boolean gMode = false;   // 왼쪽 4칸: false 엔진 값(수온·흡기온·부스트·타이어), true G 값
+
+    private void drive2(Canvas c, long now) {
+        float rpm = s.rpm;
+        float spd = s.gearSpeed();
+        int lim = logic.redlineNow - Config.GEAR_LIMIT_MARGIN;
+        int cur = logic.displayGear > 0 ? logic.displayGear : logic.lastGear;
+        int nG = Config.KMH_PER_1000.length;
+        float[] gr = new float[nG];
+        for (int k = 0; k < nG; k++) gr[k] = spd > 2 ? spd / Config.KMH_PER_1000[k] * 1000f : 0;
+        int pow = 0, eco = 0;
+        for (int k = 1; k <= nG; k++) if (gr[k - 1] >= Config.GEAR_MARK_MIN_RPM && gr[k - 1] <= lim) { pow = k; break; }
+        for (int k = nG; k >= 1; k--) if (gr[k - 1] >= Config.ECO_MIN_RPM && gr[k - 1] <= lim) { eco = k; break; }
+        int g = logic.displayGear;
+        int litCol = g > 0 ? gearRoleColor(g, g, pow, eco) : CUR_COL;
+        int litText = g > 0 ? gearRoleText(g, g, pow, eco) : BG;
+
+        // ---- 왼쪽 세로 4칸 ----
+        float tx = 36, tw = 300, ty = 36, th = (648 - 3 * 12) / 4f;
+        for (int i = 0; i < 4; i++) {
+            float y = ty + i * (th + 12);
+            String lab, val;
+            int col = FG;
+            boolean warn = false;
+            if (gMode) {
+                float lo = logic.gLong, la = logic.gLat;
+                switch (i) {
+                    case 0: lab = "종G · " + (!Float.isNaN(lo) && lo < 0 ? "제동" : "가속"); val = fmt(Float.isNaN(lo) ? Float.NaN : Math.abs(lo), 2);
+                        if (!Float.isNaN(lo) && lo < 0) col = ORANGE; break;
+                    case 1: lab = "횡G"; val = fmt(Float.isNaN(la) ? Float.NaN : Math.abs(la), 2); break;
+                    case 2: lab = "최고 제동G"; val = fmt(logic.gPeakBrake, 2); col = ORANGE; break;
+                    default: lab = "최고 횡G"; val = fmt(logic.gPeakLat, 2); break;
+                }
+            } else {
+                switch (i) {
+                    case 0: lab = "수온"; val = fmt(s.coolantC, 0) + "°"; warn = !Float.isNaN(s.coolantC) && s.coolantC >= Config.COOLANT_WARN_C; break;
+                    case 1: lab = "흡기온"; val = fmt(s.iatC, 0) + "°"; warn = s.iatC >= Config.IAT_WARN_C; break;
+                    case 2: lab = "부스트 bar"; val = fmt(s.boostBar, 2); break;
+                    default: lab = null; val = null; break;
+                }
+            }
+            if (lab == null) { tpms2(c, tx, y, tw, th, now); continue; }
+            rect(c, tx, y, tw, th, 14, warn ? WARN_BG : TILE);
+            text(c, warn ? lab + " · 높음" : lab, tx + 24, y + 38, 22, warn ? WARN_LABEL : MUTED, txt, Paint.Align.LEFT);
+            text(c, val, tx + 24, y + th - 22, 64, warn ? WARN_VAL : col, subNum, Paint.Align.LEFT);
+        }
+
+        // ---- 가운데 G 원 ----
+        gCircle(c, 632, 366, 262);
+        rect(c, G_BTN_X, G_BTN_Y, G_BTN_W, G_BTN_H, 24, gMode ? FG : TILE);
+        text(c, gMode ? "엔진 값" : "G 값", G_BTN_X + G_BTN_W / 2, G_BTN_Y + 32, 20, gMode ? BG : MUTED, txtB, Paint.Align.CENTER);
+
+        // ---- 오른쪽: RPM, 속도, 기어, 레브매칭 칩 ----
+        float ix = 950, iw = 270;
+        text(c, fmtInt(rpm), ix + iw, 110, 100, logic.redlineActive ? RED : WHITE, bigNum, Paint.Align.RIGHT);
+        text(c, "rpm", ix + iw, 144, 22, MUTED, txt, Paint.Align.RIGHT);
+        text(c, fmtInt(s.displaySpeed()), ix + iw, 254, 100, WHITE, bigNum, Paint.Align.RIGHT);
+        text(c, "km/h", ix + iw, 288, 22, MUTED, txt, Paint.Align.RIGHT);
+        rect(c, ix + iw - 170, 310, 170, 170, 22, litCol);
+        String gs = g == -2 ? "R" : g < 0 ? "–" : g == 0 ? "N" : String.valueOf(g);
+        textVC(c, gs, ix + iw - 85 - 4, 395, 140, litText, bigNum, Paint.Align.CENTER);
+        DriveLogic.Shot shot = logic.lastShot;
+        if (shot != null && now - shot.timeMs < 2500) {
+            rect(c, ix, 500, iw, 64, 12, gradeColor(shot.grade));
+            String d = (shot.delta > 0 ? "+" : shot.delta < 0 ? "−" : "±") + Math.abs(shot.delta);
+            text(c, (shot.up ? "↑ " : "↓ ") + shot.grade + "  " + d, ix + iw / 2, 547, 42, gradeTextColor(shot.grade), num, Paint.Align.CENTER);
+        }
+
+        // ---- 맨 오른쪽: 세로 RPM 쐐기 (아래 0 → 위 RPM_MAX, 위로 갈수록 넓어짐) ----
+        float y0 = 684, top = 36, R = 1444;
+        int redStart = Math.min(Config.SHIFT_RPM, logic.redlineNow), amb = redStart - 1000;
+        float bx = 1380;
+        p.setColor(SEG_OFF);
+        wedge(c, R, 0, Config.RPM_MAX, y0, top);
+        if (rpm > 0) {
+            p.setColor(litCol);
+            wedge(c, R, 0, Math.min(rpm, amb), y0, top);
+            if (rpm > amb) { p.setColor(AMBER); wedge(c, R, amb, Math.min(rpm, redStart), y0, top); }
+            if (rpm > redStart) { p.setColor(RED); wedge(c, R, redStart, Math.min(rpm, Config.RPM_MAX), y0, top); }
+        }
+        for (int v = 1000; v < Config.RPM_MAX; v += 1000) {   // 1000마다 가로선: 채운 곳 검정, 빈 곳 회색
+            float w = wedgeW(v);
+            rect(c, R - w, wy(v, y0, top) - 1.5f, w, 3, 0, v < rpm ? BG : 0xFF3A424A);
+        }
+        float rw = wedgeW(Math.min(rpm, Config.RPM_MAX));
+        rect(c, R - rw - 4, wy(Math.min(rpm, Config.RPM_MAX), y0, top) - 2, rw + 4, 4, 0, WHITE);   // 바늘
+        for (int v = 0; v <= Config.RPM_MAX; v += 250) {   // 눈금: 1000 길게, 500 중간, 250 짧게
+            boolean major = v % 1000 == 0, mid = v % 500 == 0;
+            float len = major ? 18 : mid ? 12 : 7, yy = wy(v, y0, top);
+            int col = v >= redStart ? RED : v >= amb ? AMBER : major ? FG : DIM;
+            rect(c, bx - 4 - len, yy - (major ? 1.5f : 1), len, major ? 3 : 2, 0, col);
+        }
+        for (int k = 0; k * 1000 <= Config.RPM_MAX; k++) {
+            int v = k * 1000;
+            textVC(c, String.valueOf(k), bx - 28, wy(v, y0, top), 32, v >= redStart ? RED : v >= amb ? AMBER : FG, bigNum, Paint.Align.RIGHT);
+        }
+        // 단 위치: 막대 가로 색선 + 왼쪽 상자 (겹치면 위아래로 밀기)
+        int mc = 0;
+        int[] mg = new int[nG];
+        float[] my = new float[nG], mb = new float[nG];
+        for (int k = 1; k <= nG; k++) {   // 1단(높은 rpm) → 6단 순 = 위 → 아래
+            float rr = gr[k - 1];
+            if (rr < Config.GEAR_MARK_MIN_RPM || rr > lim) continue;
+            mg[mc] = k;
+            my[mc] = wy(rr, y0, top);
+            mb[mc] = my[mc];
+            mc++;
+        }
+        for (int it = 0; it < 40; it++) {
+            boolean mv = false;
+            for (int j = 1; j < mc; j++) {
+                float d = mb[j] - mb[j - 1];
+                if (d < 42) { float pz = (42 - d) / 2; mb[j] += pz; mb[j - 1] -= pz; mv = true; }
+            }
+            if (!mv) break;
+        }
+        for (int j = 0; j < mc; j++) {
+            int gk = mg[j];
+            int rc = gearRoleColor(gk, cur, pow, eco);
+            int a = gearFade(gr[gk - 1], lim);
+            rect(c, bx - 4, my[j] - 3, R - bx + 4, 6, 0, withAlpha(rc, a));
+            float mx = 1252, cy = mb[j];
+            p.setColor(withAlpha(rc, a));
+            p.setStrokeWidth(3);
+            c.drawLine(mx + 46, cy, bx - 4, my[j], p);
+            rect(c, mx, cy - 19, 46, 38, 8, withAlpha(rc, a));
+            textVC(c, String.valueOf(gk), mx + 23, cy, 28, withAlpha(gearRoleText(gk, cur, pow, eco), a), bigNum, Paint.Align.CENTER);
+        }
+    }
+
+    private static float wedgeW(float v) { return 14 + v / Config.RPM_MAX * 50; }
+    private static float wy(float v, float y0, float top) { return y0 - v / Config.RPM_MAX * (y0 - top); }
+
+    /** 쐐기 v0~v1 구간 채우기 (오른쪽 끝 R 기준, 색은 p에 미리) */
+    private void wedge(Canvas c, float R, float v0, float v1, float y0, float top) {
+        if (v1 <= v0) return;
+        path.reset();
+        path.moveTo(R, wy(v0, y0, top));
+        path.lineTo(R - wedgeW(v0), wy(v0, y0, top));
+        path.lineTo(R - wedgeW(v1), wy(v1, y0, top));
+        path.lineTo(R, wy(v1, y0, top));
+        path.close();
+        c.drawPath(path, p);
+    }
+
+    /** G 원: 0.5·1.0G 링, 십자, 방향별 최고 외곽선(주황), 최근 2초 궤적, 지금 점 */
+    private void gCircle(Canvas c, float cx, float cy, float R) {
+        float sc = R / Config.G_MAX;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2);
+        p.setColor(DIM);
+        c.drawCircle(cx, cy, 0.5f * sc, p);
+        c.drawCircle(cx, cy, 1.0f * sc, p);
+        c.drawLine(cx - R, cy, cx + R, cy, p);
+        c.drawLine(cx, cy - R, cx, cy + R, p);
+        // 외곽선: 값 있는 칸만 이음
+        path.reset();
+        int nb = Config.G_ENV_BINS, cnt = 0;
+        for (int b = 0; b < nb; b++) {
+            float m = logic.gEnv[b];
+            if (m <= 0) continue;
+            double a = -Math.PI + (b + 0.5) * 2 * Math.PI / nb;
+            float x = cx + (float) (Math.cos(a) * m * sc), y = cy - (float) (Math.sin(a) * m * sc);
+            if (cnt++ == 0) path.moveTo(x, y); else path.lineTo(x, y);
+        }
+        if (cnt >= 3) {
+            path.close();
+            p.setColor(AMBER);
+            p.setStrokeWidth(3);
+            c.drawPath(path, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        text(c, "0.5", cx + 0.5f * sc * 0.71f + 6, cy - 0.5f * sc * 0.71f - 6, 18, MUTED, txt, Paint.Align.LEFT);
+        text(c, "1.0", cx + 1.0f * sc * 0.71f + 6, cy - 1.0f * sc * 0.71f - 6, 18, MUTED, txt, Paint.Align.LEFT);
+        text(c, "가속", cx, cy - R - 14, 20, MUTED, txt, Paint.Align.CENTER);
+        text(c, "제동", cx, cy + R + 30, 20, MUTED, txt, Paint.Align.CENTER);
+        text(c, "좌", cx - R - 14, cy + 7, 20, MUTED, txt, Paint.Align.RIGHT);
+        text(c, "우", cx + R + 14, cy + 7, 20, MUTED, txt, Paint.Align.LEFT);
+        // 궤적 (오래된 점일수록 흐리게)
+        int n = logic.gTrailN, len = Math.min(n, DriveLogic.G_TRAIL);
+        for (int k = 0; k < len; k++) {
+            int i = (n - len + k) % DriveLogic.G_TRAIL;
+            float a = (k + 1f) / len;
+            p.setColor(withAlpha(SKY, Math.round((0.15f + 0.5f * a) * 255)));
+            c.drawCircle(cx + clampG(logic.gTrailLat[i]) * sc, cy - clampG(logic.gTrailLong[i]) * sc, 6, p);
+        }
+        float la = logic.gLat, lo = logic.gLong;
+        if (!Float.isNaN(la)) {
+            p.setColor(WHITE);
+            c.drawCircle(cx + clampG(la) * sc, cy - clampG(lo) * sc, 16, p);
+        }
+    }
+
+    private static float clampG(float v) { return Math.max(-Config.G_MAX, Math.min(Config.G_MAX, v)); }
+
+    /** 주행 2 왼쪽 타이어 칸: 네 바퀴 값만 */
+    private void tpms2(Canvas c, float x, float y, float w, float h, long now) {
+        boolean live = now - s.tpmsMs < 5000;
+        boolean warn = live && s.tpmsWarn;
+        rect(c, x, y, w, h, 14, warn ? RED : TILE);
+        String unit = s.tpmsUnit == 1 ? "kPa" : s.tpmsUnit == 2 ? "bar" : "psi";
+        text(c, "타이어 " + unit + (warn ? " · 경고" : ""), x + 24, y + 38, 22, warn ? WHITE : MUTED, txt, Paint.Align.LEFT);
+        for (int k = 0; k < 4; k++) {
+            int v = s.tpms[k];
+            String t = live && v >= 0 ? String.valueOf(v) : "--";
+            boolean low = live && v >= 0 && s.tpmsUnit == 0 && v < Config.TPMS_LOW_PSI;
+            float px = x + 60 + (k % 2) * 130, py = y + 92 + (k / 2) * 44;
+            if (low) rect(c, px - 6, py - 36, width(t, 40, subNum) + 12, 46, 8, WARN_BG);
+            text(c, t, px, py, 40, low ? WARN_VAL : (warn ? WHITE : FG), subNum, Paint.Align.LEFT);
+        }
     }
 
     private void tile(Canvas c, float x, float y, float w, float h, String label, String val) {

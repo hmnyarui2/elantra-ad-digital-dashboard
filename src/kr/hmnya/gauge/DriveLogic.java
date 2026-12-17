@@ -92,6 +92,7 @@ public final class DriveLogic implements CanDecoder.Listener {
     private static final int BUF = 512;
     private final long[] bT = new long[BUF];
     private final float[] bRpm = new float[BUF], bSpd = new float[BUF], bThr = new float[BUF];
+    private final float[] bLongG = new float[BUF], bLatG = new float[BUF], bBrake = new float[BUF];   // ESP12 전후·횡 G, 브레이크 압력 (충격 분석용)
     private int bN = 0;                     // 지금까지 쓴 개수 (인덱스 = bN % BUF)
     /** 다운시프트마다 기록을 CSV로 남길 폴더 (MainActivity가 설정, 기준값 다듬기용) */
     public static volatile java.io.File logDir;
@@ -119,7 +120,7 @@ public final class DriveLogic implements CanDecoder.Listener {
 
     public synchronized List<Shot> shotsCopy() { return new ArrayList<>(shots); }
 
-    /** 기록 탭 "로그 삭제": 변속 로그 파일(shift_*.csv, 옛 형식 포함) 전부 지우고 화면 기록도 비움. 지운 파일 수 */
+    /** 기록 탭 "로그 삭제": 변속 로그(shift_*.csv, 옛 형식 포함)·기어 표시 로그(gear_*.csv) 전부 지우고 화면 기록도 비움. 지운 파일 수 */
     public int clearShiftLogs() {
         synchronized (this) { shots.clear(); }
         lastShot = null;
@@ -128,7 +129,7 @@ public final class DriveLogic implements CanDecoder.Listener {
         java.io.File[] fs = dir != null ? dir.listFiles() : null;
         if (fs != null) for (java.io.File f : fs) {
             String nm = f.getName();
-            if (nm.startsWith("shift_") && nm.endsWith(".csv") && f.delete()) k++;
+            if ((nm.startsWith("shift_") || nm.startsWith("gear_")) && nm.endsWith(".csv") && f.delete()) k++;
         }
         return k;
     }
@@ -162,6 +163,7 @@ public final class DriveLogic implements CanDecoder.Listener {
         if (shift && now - lastShiftBeep >= 220) { sound.shift(); lastShiftBeep = now; }
 
         gearFilter(now);
+        gTrack(now);
         revMatch(now);
         stats(now);
     }
@@ -169,18 +171,26 @@ public final class DriveLogic implements CanDecoder.Listener {
     /**
      * 기어 표시 안정화. 변속·반클러치 중에는 rpm/속도 비가 계속 변하니까
      * 같은 판정이 일정 시간 이어질 때만 표시를 바꿈.
-     * 중립: 클러치를 뗐는데 어느 단 비율과도 안 맞으면 중립
+     * 주행 중 N은 판정되면 클러치 밟을 때까지 고정 (감속 중 비율이 흘러 단수가 차례로 바뀌는 것 막음).
      * (정차 중 클러치를 떼고 시동이 살아 있으면 중립밖에 없음)
      */
     private float ratioEma = 0;
     private long badSince = 0;
-    // 주행 중 중립 판정용: 0.1초마다 비율 기록 (1초 전과 비교)
+    // 0.1초마다 비율·속도·rpm 기록 (최근 16칸 ≈ 1.6초)
     private final float[] ratioHist = new float[16], spdHist = new float[16], rpmHist = new float[16];
     private float spdEma = 0, rpmEma = 0;
     private long noMatchSince = 0;          // 공회전+액셀 0인데 어느 단과도 안 맞기 시작한 시각 (말타기 순간 튐 걸러냄)
     private int histIdx = 0;
     private long histLast = 0;
-    private boolean coastN = false;
+    private boolean coastN = false;         // 주행 중 N 판정됨 → 클러치 밟을 때까지 고정
+    private long escSince = 0;              // N 고정 중 기어 복귀 조건이 이어지기 시작한 시각
+    private long lastGasMs = 0;             // 액셀을 마지막으로 3% 넘게 밟은 시각
+    // rpm 혼자 떨어짐 감시 (매 샘플): 최저값보다 15rpm 넘게 오르면 새로 시작 → 변속 후 출렁임은 못 이어감
+    private long decT0 = 0;
+    private float decRpm0, decSpd0, decMin;
+    private boolean freshClutch = true;     // 클러치 뗀 뒤 아직 단을 못 정함 → 비율이 0.3초 안정해야 첫 단 표시
+    private long freshT0 = 0;               // 클러치 뗀 뒤 첫 판정 시각
+    private String gearWhy = "";            // 기어 표시 로그용: 이번 표시의 근거
 
     private void resetRatio() {
         ratioEma = 0;
@@ -189,20 +199,65 @@ public final class DriveLogic implements CanDecoder.Listener {
         noMatchSince = 0;
         histIdx = 0;
         coastN = false;
+        escSince = 0;
+        decT0 = 0;
+        freshClutch = true;
+        freshT0 = 0;
+    }
+
+    /** k칸 이전 기록 (0 = 가장 최근) */
+    private float h(float[] a, int k) { return a[(histIdx - 1 - k) & 15]; }
+
+    /** rpm 혼자 떨어짐 (N으로 뺀 직후): 액셀 0으로 0.4초 넘게 rpm이 계속 내려가며 200 넘게 떨어졌는데 속도는 거의 그대로 */
+    private boolean rpmFreeDecay(long now, float rpm, float spd) {
+        if (s.throttlePct >= 3 || decT0 == 0 || rpm > decMin + 15) {
+            decT0 = now; decRpm0 = rpm; decSpd0 = spd; decMin = rpm;
+            return false;
+        }
+        decMin = Math.min(decMin, rpm);
+        if (now - decT0 < Config.N_DECAY_STEPS * 100L || decRpm0 - rpm < Config.N_DECAY_RPM) return false;
+        float dr = (float) Math.log(decRpm0 / rpm);
+        float ds = (float) Math.abs(Math.log(spd / decSpd0));
+        return ds < dr * Config.N_DECAY_SPD_FRAC;
+    }
+
+    /** 비율 흐름 (N으로 감속, rpm 800~1200에 머묾): 1초 동안 액셀 0, rpm 1300 미만, 비율이 한 방향으로만 4% 넘게 변함 */
+    private boolean ratioDrift(long now) {
+        int n = Config.N_DRIFT_STEPS;
+        if (histIdx <= n || now - lastGasMs < n * 100L) return false;
+        for (int k = 0; k <= n; k++) if (h(rpmHist, k) >= Config.N_DRIFT_MAX_RPM) return false;
+        int sign = 0;
+        for (int k = 0; k < n; k++) {
+            float d = (float) Math.log(h(ratioHist, k) / h(ratioHist, k + 1));
+            if (Math.abs(d) < 0.002f) continue;          // 거의 그대로인 칸은 방향 판단에서 뺌
+            int sg = d > 0 ? 1 : -1;
+            if (sign == 0) sign = sg;
+            else if (sg != sign) return false;           // 오르내림 = 기어 물린 출렁임 (말타기)
+        }
+        return Math.abs(Math.log(h(ratioHist, 0) / h(ratioHist, n))) > Config.N_DRIFT;
     }
 
     private void gearFilter(long now) {
+        int before = displayGear;
+        gearFilterInner(now);
+        if (displayGear != before) logGear(before, displayGear);
+    }
+
+    private void gearFilterInner(long now) {
+        if (s.throttlePct >= 3) lastGasMs = now;
         if (s.reverse) {                      // 후진 스위치가 켜져 있으면 클러치와 상관없이 R
             displayGear = -2;
             gearCand = -2;
             badSince = 0;
+            gearWhy = "reverse";
             resetRatio();
             return;
         }
-        if (s.clutch) {                       // 클러치는 바로 표시
+        if (s.clutch) {                       // 클러치는 바로 표시 (N 고정도 여기서 풀림)
             displayGear = -1;
             gearCand = -1;
             badSince = 0;
+            gearWhy = "clutch";
             resetRatio();
             return;
         }
@@ -210,6 +265,7 @@ public final class DriveLogic implements CanDecoder.Listener {
         int cand;
         if (spd < 3 || rpm < 600) {
             cand = 0;                         // 정차 + 클러치 뗌 + 시동 = 중립
+            gearWhy = "stop";
             resetRatio();
         } else {
             // rpm·속도 비를 부드럽게 (약 0.05~0.1초)
@@ -224,53 +280,83 @@ public final class DriveLogic implements CanDecoder.Listener {
                 histIdx++;
                 histLast = now;
             }
+            float idle = idleNow();
+
+            if (coastN) {
+                // N 고정. 기어로 돌아가는 건: 액셀 밟았는데 비율이 한 단에 딱 붙어(±4%) 0.5초 넘게 안 흔들릴 때만
+                float old5 = histIdx > 5 ? h(ratioHist, 5) : 0;
+                float drift5 = old5 > 0 ? (float) Math.abs(Math.log(ratioEma / old5)) : 1;
+                int eg = exactGear(ratioEma);
+                boolean esc = s.throttlePct > Config.N_ESC_THROTTLE && rpm > idle + Config.N_ESC_MARGIN
+                        && eg > 0 && drift5 < Config.N_ESC_DRIFT;
+                if (!esc) escSince = 0;
+                else if (escSince == 0) escSince = now;
+                if (escSince == 0 || now - escSince < Config.N_ESC_MS) { displayGear = 0; gearCand = 0; return; }
+                coastN = false;
+                escSince = 0;
+                gearWhy = "escape";
+                displayGear = eg;
+                gearCand = eg;
+                gearCandSince = now;
+                lastGear = eg;
+                return;
+            }
+
             // 1.5초 전과 비교: 기어가 물려 있으면 rpm이 속도를 같은 비율로 따라감, 중립이면 rpm은 공회전 고정인데 속도만 변함
             boolean have15 = histIdx > 15;
-            float old = have15 ? ratioHist[(histIdx - 16) & 15] : 0;
             float dSpd = have15 ? (float) Math.abs(Math.log(spdEma / spdHist[(histIdx - 16) & 15])) : 0;
             float dRpm = have15 ? (float) Math.abs(Math.log(rpmEma / rpmHist[(histIdx - 16) & 15])) : 0;
-            float idle = idleNow();
             boolean idleNoGas = Math.abs(rpm - idle) < Config.IDLE_BAND_RPM && s.throttlePct < 3;
             float spdOld = have15 ? spdHist[(histIdx - 16) & 15] : spdEma;
-            // 중립 특징: 속도는 2% 이상 + 0.5km/h 이상 변했는데 rpm은 거의 그대로 (저속 센서 흔들림은 0.5km/h 못 넘음)
             boolean rpmFlatSpeedMoves = have15 && dSpd > 0.02f && Math.abs(spdEma - spdOld) >= Config.NEUTRAL_MIN_DSPD
                     && dRpm < 0.015f && dRpm < dSpd * 0.5f;
             boolean rpmTracksSpeed = have15 && dSpd > 0.02f && Math.abs(dRpm - dSpd) < 0.01f;           // 기어 특징
-
-            if (coastN) {
-                // 중립 유지. 다시 단으로: rpm이 공회전 범위를 벗어나고 0.5초 동안 한 단과 맞음 (클러치 밟았다 떼면 자연히 풀림)
-                float old5 = histIdx > 5 ? ratioHist[(histIdx - 6) & 15] : 0;
-                float drift5 = old5 > 0 ? (float) Math.abs(Math.log(ratioEma / old5)) : 1;
-                boolean back = !idleNoGas && rpm > idle + Config.IDLE_BAND_RPM
-                        && nearestGear(ratioEma) > 0 && drift5 < 0.015f;
-                if (!back) { displayGear = 0; gearCand = 0; return; }
-                coastN = false;
-            }
             // 어느 단과도 안 맞음: 1초 넘게 계속일 때만 중립 근거로 씀 (말타기 출렁임은 0.3~0.5초 주기라 못 넘음)
             boolean noMatch = idleNoGas && histIdx > 5 && nearestGear(ratioEma) == 0;
             if (!noMatch) noMatchSince = 0;
             else if (noMatchSince == 0) noMatchSince = now;
             boolean noMatchLong = noMatch && now - noMatchSince >= Config.NEUTRAL_NOMATCH_MS;
-            if (idleNoGas && (rpmFlatSpeedMoves || noMatchLong)) {
-                // 주행 중 중립: 공회전 rpm에 붙어 있는데 속도만 변하거나, 1초 넘게 어느 단과도 안 맞음
+
+            boolean decay = rpmFreeDecay(now, rpm, spd);   // 매 샘플 갱신해야 해서 먼저 부름
+            String nWhy = decay ? "decay"
+                    : ratioDrift(now) ? "drift"
+                    : idleNoGas && rpmFlatSpeedMoves ? "flat"
+                    : noMatchLong ? "nomatch" : null;
+            cand = nearestGear(ratioEma);
+            // 공회전 rpm인데 3단 이상과 맞음: 처음 1.5초는 지켜보고, 그 뒤에도 rpm이 속도를 안 따라가면 중립
+            if (nWhy == null && idleNoGas && cand >= 3) {
+                if (!have15) return;
+                if (!rpmTracksSpeed) nWhy = "idle_hi";
+            }
+            if (nWhy != null) {
                 coastN = true;
+                escSince = 0;
+                gearWhy = nWhy;
                 displayGear = 0;
                 gearCand = 0;
                 return;
             }
-            cand = nearestGear(ratioEma);
-            // 공회전 rpm인데 3단 이상과 맞음: 3단 이상이 공회전으로 굴러가는 건 드묾 → 처음 1.5초는 지켜보고,
-            // 그 뒤에도 rpm이 속도를 따라 움직이는 게 안 보이면 중립
-            if (idleNoGas && cand >= 3) {
-                if (!have15) return;
-                if (!rpmTracksSpeed) { coastN = true; displayGear = 0; gearCand = 0; return; }
+            if (freshClutch && cand > 0) {
+                // 클러치 뗀 직후: 비율이 그 단 ±4% 안에서 0.3초 안정해야 첫 단 표시 (N으로 감속 중 지나가는 단은 안 띄움).
+                // 액셀 0 + 저rpm(N 감속 구간과 겹침)이면 1초 안정해야
+                int win = s.throttlePct < 3 && rpm < Config.N_DRIFT_MAX_RPM ? Config.N_DRIFT_STEPS : 3;
+                float oldW = histIdx > win ? h(ratioHist, win) : 0;
+                boolean steady = oldW > 0 && Math.abs(Math.log(ratioEma / oldW)) < 0.015f && exactGear(ratioEma) == cand;
+                if (freshT0 == 0) freshT0 = now;
+                // 액셀 밟은 채 출렁임(말타기)으로 안정이 안 잡히면 1.5초 뒤엔 가까운 단으로 표시
+                if (!steady && s.throttlePct >= 3 && now - freshT0 >= 1500) steady = true;
+                if (!steady) return;
+                freshClutch = false;
+                if (cand != gearCand) { gearCand = cand; gearCandSince = now - Config.GEAR_HOLD_MS; }   // 이미 안정 확인 → 바로 표시
             }
             if (cand == 0) {
                 // 어느 단과도 안 맞음 (반클러치·휠스핀·순간 튐) → 1.5초 넘게 계속될 때만 중립
                 if (badSince == 0) badSince = now;
                 if (now - badSince < 1500 && displayGear != 0) return;   // 직전 단(또는 클러치 표시) 유지
+                gearWhy = "nomatch_hold";
             } else {
                 badSince = 0;
+                gearWhy = "ratio";
             }
         }
         if (cand != gearCand) {
@@ -280,6 +366,26 @@ public final class DriveLogic implements CanDecoder.Listener {
         // 같은 판정이 잠깐 이어질 때만 표시 바꿈
         if (now - gearCandSince >= Config.GEAR_HOLD_MS) displayGear = cand;
         if (displayGear > 0) lastGear = displayGear;
+    }
+
+    private static String gearName(int g) {
+        return g == -2 ? "R" : g == -1 ? "C" : g == 0 ? "N" : String.valueOf(g);
+    }
+
+    /** 기어 표시 로그: 하루 한 파일 gear_yyyyMMdd.csv, 표시가 바뀔 때마다 한 줄 (N 판정 검증용) */
+    private void logGear(int from, int to) {
+        java.io.File dir = logDir;
+        if (dir == null) return;
+        java.util.Date d = new java.util.Date();
+        java.io.File f = new java.io.File(dir, "gear_" + new java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(d) + ".csv");
+        String line = String.format(java.util.Locale.US, "%s,%s,%s,%s,%.0f,%.1f,%.0f,%.2f,%.0f%n",
+                new java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(d),
+                gearName(from), gearName(to), gearWhy, s.rpm, s.gearSpeed(), s.throttlePct, ratioEma, idleNow());
+        boolean fresh = !f.exists();
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(f, true)) {
+            if (fresh) out.write("time,from,to,why,rpm,kmh,thr,kmh_per_1000,idle\n".getBytes("UTF-8"));
+            out.write(line.getBytes("UTF-8"));
+        } catch (Exception ignored) {}
     }
 
     /** 가장 가까운 단 (로그 비율 기준). 가장 가까운 단과도 ±GEAR_TOLERANCE 넘게 다르면 0 */
@@ -301,6 +407,9 @@ public final class DriveLogic implements CanDecoder.Listener {
         bRpm[i] = s.rpm;
         bSpd[i] = s.gearSpeed();
         bThr[i] = s.throttlePct;
+        bLongG[i] = s.longG;
+        bLatG[i] = s.latG;
+        bBrake[i] = s.brakeValid ? s.brakeBar : Float.NaN;
         bN++;
     }
 
@@ -436,13 +545,16 @@ public final class DriveLogic implements CanDecoder.Listener {
         n = bN - start;
         if (n < 20) return;
         long[] t = new long[n];
-        float[] rp = new float[n], e = new float[n], tr = new float[n];
+        float[] rp = new float[n], e = new float[n], tr = new float[n], lg = new float[n], la = new float[n], bk = new float[n];
         boolean up = toGear > gearBefore;
         for (int j = 0; j < n; j++) {
             int i = (start + j) % BUF;
             t[j] = bT[i];
             rp[j] = bRpm[i];
             tr[j] = bThr[i];
+            lg[j] = bLongG[i];
+            la[j] = bLatG[i];
+            bk[j] = bBrake[i];
             e[j] = bRpm[i] - bSpd[i] / k * 1000f;
         }
         int lock = n - 1;
@@ -504,7 +616,7 @@ public final class DriveLogic implements CanDecoder.Listener {
         synchronized (this) { shots.add(shot); }
         lastShot = shot;
         sound.grade(gr);
-        writeLog(shot, t, rp, e, tr, bite, lock, found ? "found" : "fallback");
+        writeLog(shot, t, rp, e, tr, lg, la, bk, bite, lock, found ? "found" : "fallback");
     }
 
     /**
@@ -512,7 +624,7 @@ public final class DriveLogic implements CanDecoder.Listener {
      * 한 건을 메모리에서 다 만든 뒤 한 번에 써서, 앱이 중간에 꺼져도 그 한 건만 잘리고 앞 기록은 안전.
      * 각 건은 "# up 3->4 grade ... time HH:mm:ss" 요약 줄로 시작 → 분석할 때 이 줄로 나눔.
      */
-    private void writeLog(Shot sh, long[] t, float[] rp, float[] e, float[] tr, int bite, int lock, String how) {
+    private void writeLog(Shot sh, long[] t, float[] rp, float[] e, float[] tr, float[] lg, float[] la, float[] bk, int bite, int lock, String how) {
         java.io.File dir = logDir;
         if (dir == null) return;
         java.util.Date now = new java.util.Date();
@@ -521,11 +633,11 @@ public final class DriveLogic implements CanDecoder.Listener {
                 "# %s %d->%d grade %c delta %d target %d bite %d peak %d shock %d shift_ms %d bite_how %s time %s%n",
                 sh.up ? "up" : "down", sh.fromGear, sh.toGear, sh.grade, sh.delta, sh.target, sh.biteRpm, sh.peakRpm,
                 sh.shock, sh.shiftMs, how, new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(now)));
-        sb.append("t_ms,rpm,err,thr,mark\n");
+        sb.append("t_ms,rpm,err,thr,long_g,lat_g,brake_bar,mark\n");
         for (int j = 0; j < t.length; j++) {
             String m = j == bite ? "bite" : j == lock ? "lock" : t[j] >= pressMs && (j == 0 || t[j - 1] < pressMs) ? "press"
                     : t[j] >= releaseMs && (j == 0 || t[j - 1] < releaseMs) ? "release" : "";
-            sb.append(String.format(java.util.Locale.US, "%d,%.0f,%.0f,%.0f,%s%n", t[j] - t[0], rp[j], e[j], tr[j], m));
+            sb.append(String.format(java.util.Locale.US, "%d,%.0f,%.0f,%.0f,%.3f,%.3f,%.1f,%s%n", t[j] - t[0], rp[j], e[j], tr[j], lg[j], la[j], bk[j], m));
         }
         String name = "shift_" + new java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(now) + ".csv";
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(dir, name), true)) {   // true = 이어 쓰기
@@ -595,6 +707,40 @@ public final class DriveLogic implements CanDecoder.Listener {
             if (err < bestErr) { bestErr = err; best = i + 1; }
         }
         return best;
+    }
+
+    // ---- 주행 2 G 원: 평활 G, 최근 2초 궤적, 방향별 최고 (앱 켜진 동안) ----
+    public static final int G_TRAIL = 40;
+    public final float[] gTrailLat = new float[G_TRAIL], gTrailLong = new float[G_TRAIL];
+    public volatile int gTrailN = 0;                       // 지금까지 쓴 점 수 (인덱스 = n % G_TRAIL)
+    public final float[] gEnv = new float[Config.G_ENV_BINS];   // 방향별 최고 크기 (0 = 아직 없음)
+    public volatile float gLat = Float.NaN, gLong = Float.NaN;    // 평활값. 가속 +, 제동 −
+    public volatile float gPeakBrake = 0, gPeakAccel = 0, gPeakLat = 0;
+    private long gTrailMs = 0;
+
+    private void gTrack(long now) {
+        float la = s.latG, lo = s.longG;
+        if (Float.isNaN(la) || Float.isNaN(lo)) return;
+        if (Float.isNaN(gLat)) { gLat = la; gLong = lo; }
+        gLat += Config.G_EMA * (la - gLat);
+        gLong += Config.G_EMA * (lo - gLong);
+        if (now - gTrailMs >= Config.G_TRAIL_MS) {
+            int i = gTrailN % G_TRAIL;
+            gTrailLat[i] = gLat;
+            gTrailLong[i] = gLong;
+            gTrailN++;
+            gTrailMs = now;
+        }
+        if (s.gearSpeed() < Config.G_PEAK_MIN_KMH) return;
+        float m = (float) Math.hypot(gLat, gLong);
+        if (m > 0.05f) {
+            double a = Math.atan2(gLong, gLat);   // 0 = 오른쪽(+횡), 반시계
+            int b = (int) Math.floor((a + Math.PI) / (2 * Math.PI) * Config.G_ENV_BINS) % Config.G_ENV_BINS;
+            if (m > gEnv[b]) gEnv[b] = m;
+        }
+        if (-gLong > gPeakBrake) gPeakBrake = -gLong;
+        if (gLong > gPeakAccel) gPeakAccel = gLong;
+        if (Math.abs(gLat) > gPeakLat) gPeakLat = Math.abs(gLat);
     }
 
     private void stats(long now) {

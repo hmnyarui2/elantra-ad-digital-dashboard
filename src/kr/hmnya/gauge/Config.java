@@ -89,6 +89,24 @@ public final class Config {
     public static final float IDLE_BAND_RPM = 120f;      // 공회전 ±이 범위면 "공회전에 붙어 있음" (기어 표시 중립 판단)
     public static final float NEUTRAL_MIN_DSPD = 0.5f;   // 중립 판단: 1.5초 사이 속도가 이만큼(km/h) 넘게 변해야 (저속 크리핑 센서 흔들림 무시)
     public static final int NEUTRAL_NOMATCH_MS = 1000;   // 중립 판단: 어느 단과도 안 맞는 게 이만큼 계속돼야 (말타기 출렁임 무시)
+    // 주행 중 N: 판정되면 클러치 밟을 때까지 고정
+    public static final int N_DECAY_STEPS = 4;           // rpm 혼자 떨어짐: 0.1초 기록 4칸(0.4초) 동안 계속 내려가고
+    public static final float N_DECAY_RPM = 200f;        //   이만큼 넘게 떨어졌는데
+    public static final float N_DECAY_SPD_FRAC = 0.33f;  //   속도 변화는 rpm 변화의 이 비율 미만 (기어 물린 감속은 둘이 같이 변함)
+    public static final int N_DRIFT_STEPS = 10;          // 비율 흐름: 10칸(1초) 동안 액셀 0, rpm 아래 값 미만,
+    public static final float N_DRIFT_MAX_RPM = 1300f;   //   (N 감속 때 rpm이 800~1200에 머무는 구간)
+    public static final float N_DRIFT = 0.04f;           //   비율이 한 방향으로만 변하며 합이 4% 넘음 (기어 물리면 비율 고정)
+    public static final float N_ESC_THROTTLE = 5f;       // N 고정 풀림: 액셀 이 % 넘고
+    public static final float N_ESC_MARGIN = 300f;       //   rpm > 공회전 + 이 값이고
+    public static final float N_ESC_DRIFT = 0.01f;       //   비율이 한 단과 ±4% 안, 0.5초 동안 1% 안에서 안정한 게
+    public static final int N_ESC_MS = 500;              //   이만큼 계속될 때 (N에서 액셀 밟으면 rpm만 올라 비율이 못 버팀)
+
+    // ---- 주행 2: G 원 ----
+    public static final float G_EMA = 0.2f;              // G 평활 (센서 튐·노면 요철 줄임)
+    public static final int G_TRAIL_MS = 50;             // 궤적 점 간격 (40점 = 2초)
+    public static final int G_ENV_BINS = 36;             // 방향별 최고 G 외곽선: 10° 칸
+    public static final float G_MAX = 1.2f;              // 원 바깥 = 이 G
+    public static final float G_PEAK_MIN_KMH = 5f;       // 이 속도 아래에선 최고값에 안 넣음 (정차 흔들림)
     public static final float UP_FAST_THROTTLE = 5f;     // 업시프트 빠른 판정: 액셀이 이 % 넘을 때만
     public static final int UP_FAST_EXTRA_MS = 150;      // 0.1초 연결 확인 후 이만큼 더 기다렸다 판정 (접점 데이터 확보)
 
