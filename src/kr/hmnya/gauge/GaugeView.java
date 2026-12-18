@@ -647,7 +647,7 @@ public final class GaugeView extends View {
         c.drawPath(path, p);
     }
 
-    /** G 원: 0.5·1.0G 링, 십자, 방향별 최고 외곽선(주황), 최근 2초 궤적, 지금 점 */
+    /** G 원: 0.5·1.0G 링, 십자, 방향별 최고 외곽선(주황), 최근 2초 궤적, 지금 점. 종G는 몸 쏠리는 방향(제동 위, 가속 아래) */
     private void gCircle(Canvas c, float cx, float cy, float R) {
         float sc = R / Config.G_MAX;
         p.setStyle(Paint.Style.STROKE);
@@ -664,7 +664,7 @@ public final class GaugeView extends View {
             float m = logic.gEnv[b];
             if (m <= 0) continue;
             double a = -Math.PI + (b + 0.5) * 2 * Math.PI / nb;
-            float x = cx + (float) (Math.cos(a) * m * sc), y = cy - (float) (Math.sin(a) * m * sc);
+            float x = cx + (float) (Math.cos(a) * m * sc), y = cy + (float) (Math.sin(a) * m * sc);   // 몸 쏠리는 방향: 제동 위
             if (cnt++ == 0) path.moveTo(x, y); else path.lineTo(x, y);
         }
         if (cnt >= 3) {
@@ -676,8 +676,8 @@ public final class GaugeView extends View {
         p.setStyle(Paint.Style.FILL);
         text(c, "0.5", cx + 0.5f * sc * 0.71f + 6, cy - 0.5f * sc * 0.71f - 6, 18, MUTED, txt, Paint.Align.LEFT);
         text(c, "1.0", cx + 1.0f * sc * 0.71f + 6, cy - 1.0f * sc * 0.71f - 6, 18, MUTED, txt, Paint.Align.LEFT);
-        text(c, "가속", cx, cy - R - 14, 20, MUTED, txt, Paint.Align.CENTER);
-        text(c, "제동", cx, cy + R + 30, 20, MUTED, txt, Paint.Align.CENTER);
+        text(c, "제동", cx, cy - R - 14, 20, MUTED, txt, Paint.Align.CENTER);   // 몸 쏠리는 방향 (레이싱 G 미터 방식)
+        text(c, "가속", cx, cy + R + 30, 20, MUTED, txt, Paint.Align.CENTER);
         text(c, "좌", cx - R - 14, cy + 7, 20, MUTED, txt, Paint.Align.RIGHT);
         text(c, "우", cx + R + 14, cy + 7, 20, MUTED, txt, Paint.Align.LEFT);
         // 궤적 (오래된 점일수록 흐리게)
@@ -686,12 +686,12 @@ public final class GaugeView extends View {
             int i = (n - len + k) % DriveLogic.G_TRAIL;
             float a = (k + 1f) / len;
             p.setColor(withAlpha(SKY, Math.round((0.15f + 0.5f * a) * 255)));
-            c.drawCircle(cx + clampG(logic.gTrailLat[i]) * sc, cy - clampG(logic.gTrailLong[i]) * sc, 6, p);
+            c.drawCircle(cx + clampG(logic.gTrailLat[i]) * sc, cy + clampG(logic.gTrailLong[i]) * sc, 6, p);
         }
         float la = logic.gLat, lo = logic.gLong;
         if (!Float.isNaN(la)) {
             p.setColor(WHITE);
-            c.drawCircle(cx + clampG(la) * sc, cy - clampG(lo) * sc, 16, p);
+            c.drawCircle(cx + clampG(la) * sc, cy + clampG(lo) * sc, 16, p);
         }
     }
 

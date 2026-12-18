@@ -345,6 +345,8 @@ public final class DriveLogic implements CanDecoder.Listener {
                 if (freshT0 == 0) freshT0 = now;
                 // 액셀 밟은 채 출렁임(말타기)으로 안정이 안 잡히면 1.5초 뒤엔 가까운 단으로 표시
                 if (!steady && s.throttlePct >= 3 && now - freshT0 >= 1500) steady = true;
+                // 액셀 0 + 3단 이상인데 1100rpm 미만: N 감속 중 우연히 비율이 맞은 것 (실제 그 단이면 거의 시동 꺼질 rpm)
+                if (s.throttlePct < 3 && cand >= 3 && rpm < Config.FRESH_GEAR_MIN_RPM) steady = false;
                 if (!steady) return;
                 freshClutch = false;
                 if (cand != gearCand) { gearCand = cand; gearCandSince = now - Config.GEAR_HOLD_MS; }   // 이미 안정 확인 → 바로 표시

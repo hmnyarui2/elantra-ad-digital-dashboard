@@ -100,6 +100,8 @@ public final class Config {
     public static final float N_ESC_MARGIN = 300f;       //   rpm > 공회전 + 이 값이고
     public static final float N_ESC_DRIFT = 0.01f;       //   비율이 한 단과 ±4% 안, 0.5초 동안 1% 안에서 안정한 게
     public static final int N_ESC_MS = 500;              //   이만큼 계속될 때 (N에서 액셀 밟으면 rpm만 올라 비율이 못 버팀)
+    public static final float FRESH_GEAR_MIN_RPM = 1100f; // 클러치 뗀 직후 액셀 0이면 3단 이상은 이 rpm 넘어야 표시
+                                                           // (N으로 굴러갈 때 rpm 820~860이 속도와 같이 떨어져 5단처럼 보인 적 있음)
 
     // ---- 주행 2: G 원 ----
     public static final float G_EMA = 0.2f;              // G 평활 (센서 튐·노면 요철 줄임)
