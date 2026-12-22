@@ -15,6 +15,7 @@ public final class Config {
     public static final int GRADE_A = 100;
     public static final int GRADE_B = 250;
     public static final int GRADE_C = 500;
+    public static final int SWING_MS = 400;              // 판정 = 접점 뒤 이 시간 동안 rpm 튄 폭 (A ±100 / B ±250 / C ±500)
     /** 클러치 연결 후 몇 ms 뒤 RPM을 '실제 목표'로 볼지 */
     public static final int SETTLE_MS = 300;
     /** 연결 후 rpm/속도 비가 이 배수 이상 커지면 다운시프트로 판정 */

@@ -482,7 +482,7 @@ public final class GaugeView extends View {
         DriveLogic.Shot shot = logic.lastShot;
         if (shot != null && now - shot.timeMs < 2500) {
             rect(c, 355, 468, 340, 64, 12, gradeColor(shot.grade));
-            String d = (shot.delta > 0 ? "+" : shot.delta < 0 ? "−" : "±") + Math.abs(shot.delta);
+            String d = (shot.swing > 0 ? "+" : shot.swing < 0 ? "−" : "±") + Math.abs(shot.swing);
             text(c, (shot.up ? "↑ " : "↓ ") + shot.grade + "  " + d, 525, 515, 42, gradeTextColor(shot.grade), num, Paint.Align.CENTER);
         }
 
@@ -566,7 +566,7 @@ public final class GaugeView extends View {
         DriveLogic.Shot shot = logic.lastShot;
         if (shot != null && now - shot.timeMs < 2500) {
             rect(c, ix, 500, iw, 64, 12, gradeColor(shot.grade));
-            String d = (shot.delta > 0 ? "+" : shot.delta < 0 ? "−" : "±") + Math.abs(shot.delta);
+            String d = (shot.swing > 0 ? "+" : shot.swing < 0 ? "−" : "±") + Math.abs(shot.swing);
             text(c, (shot.up ? "↑ " : "↓ ") + shot.grade + "  " + d, ix + iw / 2, 547, 42, gradeTextColor(shot.grade), num, Paint.Align.CENTER);
         }
 
@@ -964,14 +964,14 @@ public final class GaugeView extends View {
         for (DriveLogic.Shot s0 : logic.shotsCopy()) if (s0.up == recUp) shots.add(s0);
         int[] cnt = new int[4];
         long sum = 0;
-        for (DriveLogic.Shot s0 : shots) { cnt["ABCD".indexOf(s0.grade)]++; sum += s0.delta; }
+        for (DriveLogic.Shot s0 : shots) { cnt["ABCD".indexOf(s0.grade)]++; sum += s0.swing; }
         int n = shots.size();
         // 다운 / 업 전환 (눌러서)
         rect(c, 36, 90, 200, 110, 14, recUp ? BLUE : 0xFF2A2140);
         text(c, recUp ? "↑ 업시프트" : "↓ 다운시프트", 136, 148, 24, WHITE, txtB, Paint.Align.CENTER);
         text(c, "눌러서 전환", 136, 178, 14, 0xCCFFFFFF, txt, Paint.Align.CENTER);
         tile(c, 252, 90, 160, 110, "횟수", String.valueOf(n));
-        tile(c, 428, 90, 160, 110, "평균 오차", n == 0 ? "--" : String.valueOf(Math.round(sum / (float) n)));
+        tile(c, 428, 90, 160, 110, "평균 튄 폭", n == 0 ? "--" : String.valueOf(Math.round(sum / (float) n)));
         rect(c, 604, 90, W - 640, 110, 14, TILE);
         text(c, "등급 비율", 624, 120, 14, MUTED, txt, Paint.Align.LEFT);
         float bx = 624, bw = W - 680;
@@ -985,14 +985,14 @@ public final class GaugeView extends View {
             bx += w;
         }
 
-        // 기어별 평균 오차
+        // 기어별 평균 튄 폭
         rect(c, 36, 216, 520, 470, 14, TILE);
-        text(c, "기어별 평균 오차 (rpm)", 56, 248, 14, MUTED, txt, Paint.Align.LEFT);
+        text(c, "기어별 평균 튄 폭 (rpm)", 56, 248, 14, MUTED, txt, Paint.Align.LEFT);
         float y = 290;
         for (int row = 0; row < 5; row++) {
             int from = recUp ? row + 1 : 6 - row;
             long sm = 0; int k = 0;
-            for (DriveLogic.Shot s0 : shots) if (s0.fromGear == from) { sm += s0.delta; k++; }
+            for (DriveLogic.Shot s0 : shots) if (s0.fromGear == from) { sm += s0.swing; k++; }
             text(c, from + "→" + (recUp ? from + 1 : from - 1), 56, y + 8, 24, FG, num, Paint.Align.LEFT);
             float tx = 130, tw = 330;
             rect(c, tx, y - 9, tw, 18, 4, 0xFF15191D);
@@ -1019,10 +1019,10 @@ public final class GaugeView extends View {
         float slot = cw / 20f;
         for (int i = start; i < n; i++) {
             DriveLogic.Shot s0 = shots.get(i);
-            float hh = Math.min(Math.abs(s0.delta), 500) / 500f * half;
+            float hh = Math.min(Math.abs(s0.swing), 500) / 500f * half;
             float x = cx0 + (i - start) * slot + 4;
             int col = gradeColor(s0.grade);
-            if (s0.delta >= 0) rect(c, x, mid - hh, slot - 8, hh, 3, col);
+            if (s0.swing >= 0) rect(c, x, mid - hh, slot - 8, hh, 3, col);
             else rect(c, x, mid, slot - 8, hh, 3, col);
         }
         if (n == 0) text(c, recUp ? "아직 업시프트 기록이 없어요" : "아직 다운시프트 기록이 없어요", px + pw / 2, mid - 12, 20, DIM, txt, Paint.Align.CENTER);

@@ -11,15 +11,16 @@ public final class DriveLogic implements CanDecoder.Listener {
         public final int fromGear, toGear;
         public final int delta;     // 접점 rpm - 그 순간 정답 rpm (음수 = 블리핑 부족)
         public final int target;    // 접점 순간 정답 rpm
+        public final int swing;     // 판정값: 접점 뒤 0.4초 안에 rpm이 접점 값에서 가장 멀리 간 폭. 부호는 delta 방향 (+ 높았음, − 낮았음)
         public final char grade;
         public final int biteRpm;   // 클러치가 물리기 시작한 순간 rpm
         public final int peakRpm;   // 클러치 밟는 동안 최고 rpm (블리핑 세기)
         public final int shock;     // 접점~완전 연결 사이 rpm 최대 변화율 (rpm/s, 자연 감속분 제외)
         public final boolean up;    // true = 업시프트
         public final int shiftMs;   // 클러치 밟음 → 완전 연결까지 걸린 시간
-        Shot(long t, int from, int to, int delta, int target, char grade, int biteRpm, int peakRpm, int shock, int shiftMs) {
+        Shot(long t, int from, int to, int delta, int target, int swing, char grade, int biteRpm, int peakRpm, int shock, int shiftMs) {
             this.timeMs = t; this.fromGear = from; this.toGear = to;
-            this.delta = delta; this.target = target; this.grade = grade;
+            this.delta = delta; this.target = target; this.swing = swing; this.grade = grade;
             this.biteRpm = biteRpm; this.peakRpm = peakRpm; this.shock = shock;
             this.up = to > from; this.shiftMs = shiftMs;
         }
@@ -612,8 +613,13 @@ public final class DriveLogic implements CanDecoder.Listener {
         float peak = 0;
         for (int j = 0; j < n; j++) if (t[j] >= pressMs && t[j] <= t[bite]) peak = Math.max(peak, rp[j]);
 
-        char gr = grade(delta);
-        Shot shot = new Shot(now, gearBefore, toGear, delta, target, gr, Math.round(rp[bite]), Math.round(peak),
+        // 튄 폭: 접점 뒤 SWING_MS 동안 rpm이 접점 값에서 가장 멀리 간 거리 (붙는 순간 오차 + 목표를 지나친 출렁임).
+        // 12/19·12/22 로그 426건에서 실제 전후 G 흔들림과의 순위 상관: 붙는 순간 오차 0.65 → 튄 폭 0.77 (다운 0.54 → 0.74)
+        float sw = 0;
+        for (int j = bite; j <= lock && t[j] <= t[bite] + Config.SWING_MS; j++) sw = Math.max(sw, Math.abs(rp[j] - rp[bite]));
+        int swing = Math.round(sw) * (delta < 0 ? -1 : 1);
+        char gr = grade(swing);
+        Shot shot = new Shot(now, gearBefore, toGear, delta, target, swing, gr, Math.round(rp[bite]), Math.round(peak),
                 Math.round(shock), (int) (t[lock] - pressMs));
         synchronized (this) { shots.add(shot); }
         lastShot = shot;
@@ -632,8 +638,8 @@ public final class DriveLogic implements CanDecoder.Listener {
         java.util.Date now = new java.util.Date();
         StringBuilder sb = new StringBuilder(t.length * 24 + 200);
         sb.append(String.format(java.util.Locale.US,
-                "# %s %d->%d grade %c delta %d target %d bite %d peak %d shock %d shift_ms %d bite_how %s time %s%n",
-                sh.up ? "up" : "down", sh.fromGear, sh.toGear, sh.grade, sh.delta, sh.target, sh.biteRpm, sh.peakRpm,
+                "# %s %d->%d grade %c swing %d delta %d target %d bite %d peak %d shock %d shift_ms %d bite_how %s time %s%n",
+                sh.up ? "up" : "down", sh.fromGear, sh.toGear, sh.grade, sh.swing, sh.delta, sh.target, sh.biteRpm, sh.peakRpm,
                 sh.shock, sh.shiftMs, how, new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(now)));
         sb.append("t_ms,rpm,err,thr,long_g,lat_g,brake_bar,mark\n");
         for (int j = 0; j < t.length; j++) {
