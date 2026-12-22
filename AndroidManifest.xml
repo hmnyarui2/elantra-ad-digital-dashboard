@@ -27,6 +27,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- 기록 탭 "로그 공유": 캐시의 로그 zip을 다른 앱이 읽게 넘겨줌 (읽기 전용, 요청할 때만 권한 부여) -->
+        <provider
+            android:name=".LogProvider"
+            android:authorities="kr.hmnya.gauge.logs"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <!-- 업데이트 설치 결과 / 설치 후 자동 재실행 -->
         <receiver android:name=".UpdateReceiver" android:exported="false">
             <intent-filter>

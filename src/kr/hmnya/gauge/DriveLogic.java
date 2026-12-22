@@ -327,7 +327,10 @@ public final class DriveLogic implements CanDecoder.Listener {
             // 공회전 rpm인데 3단 이상과 맞음: 처음 1.5초는 지켜보고, 그 뒤에도 rpm이 속도를 안 따라가면 중립
             if (nWhy == null && idleNoGas && cand >= 3) {
                 if (!have15) return;
-                if (!rpmTracksSpeed) nWhy = "idle_hi";
+                // 냉간(공회전 900 근처)엔 3·4단 저속 주행 rpm이 공회전과 겹침 → 비율이 그 단에 1.5초 딱 붙어 있으면 기어
+                float r15 = ratioHist[(histIdx - 16) & 15];
+                boolean heldGear = exactGear(ratioEma) == cand && Math.abs(Math.log(ratioEma / r15)) < 0.015f;
+                if (!rpmTracksSpeed && !heldGear) nWhy = "idle_hi";
             }
             if (nWhy != null) {
                 coastN = true;
@@ -367,7 +370,18 @@ public final class DriveLogic implements CanDecoder.Listener {
             gearCandSince = now;
         }
         // 같은 판정이 잠깐 이어질 때만 표시 바꿈
-        if (now - gearCandSince >= Config.GEAR_HOLD_MS) displayGear = cand;
+        if (now - gearCandSince >= Config.GEAR_HOLD_MS) {
+            // 클러치 없이 다른 단 비율로 바뀜 + 액셀 0 = 기어 빼고 감속 중 다른 단 비율을 지나가는 것 (클러치 없이 넣지는 않음) → N
+            if (displayGear > 0 && cand > 0 && cand != displayGear && !freshClutch && s.throttlePct < 3) {
+                coastN = true;
+                escSince = 0;
+                gearWhy = "nocl";
+                displayGear = 0;
+                gearCand = 0;
+                return;
+            }
+            displayGear = cand;
+        }
         if (displayGear > 0) lastGear = displayGear;
     }
 

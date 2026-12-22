@@ -25,6 +25,8 @@ public final class GaugeView extends View {
         void setDiag(boolean on);
         /** 동글 업데이트 확인 요청. 보냈으면 true */
         boolean dongleUpdate();
+        /** 로그 파일 전부 zip으로 묶어 공유 창. 묶을 파일 수 (0 = 없음) */
+        int shareLogs();
     }
 
     private static final float W = 1480, H = 720;
@@ -115,6 +117,12 @@ public final class GaugeView extends View {
             return;
         }
         if (screen == SCR_REC && y >= 90 && y < 200 && x >= 36 && x < 236) { recUp = !recUp; return; }   // 다운 ↔ 업
+        if (screen == SCR_REC && y >= DEL_Y && y < DEL_Y + DEL_H && x >= SHARE_X && x < SHARE_X + SHARE_W
+                && System.currentTimeMillis() - logDelArmMs >= 3000) {   // 로그 공유 (삭제 확인 중엔 그 자리가 삭제 버튼)
+            logShareCount = host.shareLogs();
+            logShareMs = System.currentTimeMillis();
+            return;
+        }
         if (screen == SCR_REC && y >= DEL_Y && y < DEL_Y + DEL_H && x < DEL_X + DEL_W) {   // 로그 삭제 (두 번 눌러야)
             long now = System.currentTimeMillis();
             boolean armed = now - logDelArmMs < 3000;
@@ -944,9 +952,21 @@ public final class GaugeView extends View {
     private static final float DEL_W = 170, DEL_H = 40, DEL_X = W - 36 - 20 - DEL_W, DEL_Y = 226;
     private long logDelArmMs = 0, logDelDoneMs = 0;
     private int logDelCount = 0;
+    // 삭제 버튼 왼쪽 "로그 공유" (삭제 확인 때 넓어지는 빨간 칸 80px과 안 겹치게)
+    private static final float SHARE_W = 150, SHARE_X = DEL_X - 80 - 12 - SHARE_W;
+    private long logShareMs = 0;
+    private int logShareCount = 0;
 
     private void deleteButton(Canvas c) {
         long now = System.currentTimeMillis();
+        if (now - logShareMs < 2000) {
+            boolean none = logShareCount == 0;
+            rect(c, SHARE_X, DEL_Y, SHARE_W, DEL_H, 10, none ? TRACK : 0xFF0F2A1F);
+            text(c, none ? "로그 없음" : logShareCount + "개 파일 공유", SHARE_X + SHARE_W / 2, DEL_Y + 26, 16, none ? MUTED : GREEN, txtB, Paint.Align.CENTER);
+        } else {
+            rect(c, SHARE_X, DEL_Y, SHARE_W, DEL_H, 10, TRACK);
+            text(c, "로그 공유", SHARE_X + SHARE_W / 2, DEL_Y + 26, 17, MUTED, txtB, Paint.Align.CENTER);
+        }
         if (now - logDelArmMs < 3000) {
             rect(c, DEL_X - 80, DEL_Y, DEL_W + 80, DEL_H, 10, RED);
             text(c, "한 번 더 누르면 삭제", DEL_X - 80 + (DEL_W + 80) / 2, DEL_Y + 26, 17, WHITE, txtB, Paint.Align.CENTER);

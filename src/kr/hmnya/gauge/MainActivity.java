@@ -128,6 +128,53 @@ public final class MainActivity extends Activity implements GaugeView.Host {
     @Override
     public void setDiag(boolean on) { ble.setDiag(on); }
 
+    /**
+     * 기록 탭 "로그 공유": shift_*.csv·gear_*.csv 전부를 zip 하나로 묶어 공유 창(카톡·드라이브 등) 띄움.
+     * 묶을 파일 수 (0이면 공유 안 함). zip은 백그라운드에서 만들고 다 되면 공유 창.
+     */
+    @Override
+    public int shareLogs() {
+        final java.io.File dir = DriveLogic.logDir;
+        java.io.File[] all = dir != null ? dir.listFiles() : null;
+        final java.util.List<java.io.File> fs = new java.util.ArrayList<>();
+        if (all != null) for (java.io.File f : all) {
+            String nm = f.getName();
+            if ((nm.startsWith("shift_") || nm.startsWith("gear_")) && nm.endsWith(".csv")) fs.add(f);
+        }
+        if (fs.isEmpty()) return 0;
+        new Thread(() -> {
+            try {
+                java.io.File cache = getCacheDir();
+                java.io.File[] old = cache.listFiles();
+                if (old != null) for (java.io.File f : old) if (f.getName().startsWith("logs_")) f.delete();
+                String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(new java.util.Date());
+                java.io.File zip = new java.io.File(cache, "logs_" + stamp + ".zip");
+                try (java.util.zip.ZipOutputStream zo = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(zip))) {
+                    byte[] buf = new byte[16384];
+                    for (java.io.File f : fs) {
+                        zo.putNextEntry(new java.util.zip.ZipEntry(f.getName()));
+                        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                            int n;
+                            while ((n = in.read(buf)) > 0) zo.write(buf, 0, n);
+                        }
+                        zo.closeEntry();
+                    }
+                }
+                final android.net.Uri uri = LogProvider.uriFor(zip);
+                runOnUiThread(() -> {
+                    android.content.Intent it = new android.content.Intent(android.content.Intent.ACTION_SEND);
+                    it.setType("application/zip");
+                    it.putExtra(android.content.Intent.EXTRA_STREAM, uri);
+                    it.putExtra(android.content.Intent.EXTRA_SUBJECT, "아반떼 게이지 로그 " + stamp);
+                    it.setClipData(android.content.ClipData.newRawUri("logs", uri));
+                    it.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try { startActivity(android.content.Intent.createChooser(it, "로그 공유")); } catch (Exception ignored) {}
+                });
+            } catch (Exception ignored) {}
+        }).start();
+        return fs.size();
+    }
+
     @Override
     public boolean dongleUpdate() { return source == 2 && ble.dongleUpdate(); }
 
