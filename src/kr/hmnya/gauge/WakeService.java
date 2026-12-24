@@ -13,7 +13,8 @@ import android.os.PowerManager;
 
 /**
  * 자동 깨우기: 충전기는 시동(ACC) 켤 때만 전원 → 충전 시작 = 차 켜짐.
- * 백그라운드에서 충전 시작을 기다렸다가 화면 켜고 게이지 띄움. 충전 끊김은 화면에 알려 절전.
+ * 백그라운드에서 충전 시작을 기다렸다가 화면 켜고 게이지 띄움.
+ * 충전 끊김(키 뺌)은 바로 끄지 않음: 게이지 쪽에서 엔진 꺼지고 1분 뒤 절전.
  * (안드로이드 8+는 충전 연결 방송을 매니페스트로 못 받아서 상시 서비스로 받음)
  */
 public final class WakeService extends Service {
@@ -40,8 +41,6 @@ public final class WakeService extends Service {
     private final BroadcastReceiver power = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             if (Intent.ACTION_POWER_CONNECTED.equals(i.getAction())) wake(c);
-            else if (Intent.ACTION_POWER_DISCONNECTED.equals(i.getAction()))
-                sendBroadcast(new Intent(ACTION_SLEEP).setPackage(getPackageName()));
         }
     };
 
@@ -58,7 +57,6 @@ public final class WakeService extends Service {
         startForeground(1, n);
         IntentFilter f = new IntentFilter();
         f.addAction(Intent.ACTION_POWER_CONNECTED);
-        f.addAction(Intent.ACTION_POWER_DISCONNECTED);
         registerReceiver(power, f);
     }
 

@@ -23,6 +23,8 @@ public final class GpsCal implements LocationListener {
     // 정속 판단용: 2초 전 CAN 속도
     private final float[] hist = new float[3];
     private int histN;
+    /** 단속카메라 알림 (없으면 null) */
+    public CamAlert cam;
 
     public GpsCal(Context c, VehicleState s) {
         this.ctx = c.getApplicationContext();
@@ -45,6 +47,7 @@ public final class GpsCal implements LocationListener {
 
     public void stop() {
         try { if (lm != null) lm.removeUpdates(this); } catch (Exception ignored) {}
+        s.camLim = 0;
     }
 
     /** 처음부터 다시 학습 */
@@ -57,6 +60,7 @@ public final class GpsCal implements LocationListener {
 
     @Override
     public void onLocationChanged(Location loc) {
+        if (cam != null) cam.onFix(loc);
         float can = s.rawSpeed();
         hist[histN % 3] = can;
         histN++;

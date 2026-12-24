@@ -1,0 +1,171 @@
+package kr.hmnya.gauge;
+
+import android.content.Context;
+import android.location.Location;
+
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+
+/**
+ * 고정식 단속카메라 알림.
+ * 데이터: assets/cams.bin (전국무인교통단속카메라표준데이터에서 주정차 단속 빼고 제한속도 있는 것만)
+ *   int 개수, 그 다음 카메라마다 int 위도×1e6, int 경도×1e6, byte 제한속도, byte 종류(0 과속 1 신호·과속 2 구간 시작 3 구간 끝)
+ * 카메라 방향 정보가 없어서 "진행 방향 ±30° 안, 앞쪽 일정 거리 안"의 가장 가까운 카메라를 잡음.
+ * 지나가면(뒤로 감 / 25m 안 / 멀어짐) 끝, 2분 동안 같은 카메라 다시 안 잡음.
+ * 결과는 VehicleState.cam* 에 넣고, 화면은 GPS 사이 시간을 속도로 채워 거리를 줄여 보여줌.
+ */
+public final class CamAlert {
+    public static final int SPD = 0, SIG = 1, SEC_S = 2, SEC_E = 3;
+    private static final String[] KIND = {"과속 단속", "신호·과속 단속", "구간단속 시작", "구간단속 끝"};
+
+    private final VehicleState s;
+    private final Sound sound;
+    private volatile boolean ready;
+    private int[] la, lo;
+    private byte[] lim, type;
+    private final HashMap<Long, int[]> grid = new HashMap<>();
+
+    private int active = -1;          // 지금 알림 중인 카메라
+    private float minD;               // 그 카메라까지 가장 가까웠던 거리
+    private final HashMap<Integer, Long> passed = new HashMap<>();
+    // 구간단속: 시작 지나면 끝 지날 때까지 (최대 30분)
+    private int secLim = 0;
+    private long secUntil = 0;
+
+    public CamAlert(Context c, VehicleState s, Sound sound) {
+        this.s = s;
+        this.sound = sound;
+        final Context app = c.getApplicationContext();
+        new Thread(() -> load(app), "cams").start();
+    }
+
+    private void load(Context c) {
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(c.getAssets().open("cams.bin"), 65536))) {
+            int n = in.readInt();
+            int[] a = new int[n], b = new int[n];
+            byte[] l = new byte[n], t = new byte[n];
+            HashMap<Long, ArrayList<Integer>> g = new HashMap<>();
+            for (int i = 0; i < n; i++) {
+                a[i] = in.readInt();
+                b[i] = in.readInt();
+                l[i] = in.readByte();
+                t[i] = in.readByte();
+                long k = key(a[i] / 10000, b[i] / 10000);
+                ArrayList<Integer> L = g.get(k);
+                if (L == null) g.put(k, L = new ArrayList<>());
+                L.add(i);
+            }
+            for (java.util.Map.Entry<Long, ArrayList<Integer>> e : g.entrySet()) {
+                ArrayList<Integer> L = e.getValue();
+                int[] arr = new int[L.size()];
+                for (int i = 0; i < arr.length; i++) arr[i] = L.get(i);
+                grid.put(e.getKey(), arr);
+            }
+            la = a; lo = b; lim = l; type = t;
+            ready = true;
+        } catch (Exception ignored) {
+            // 데이터 없으면 알림 없음
+        }
+    }
+
+    /** 0.01° 칸 (위도 약 1.1km, 경도 약 0.9km) */
+    private static long key(int cy, int cx) { return ((long) cy << 32) ^ (cx & 0xffffffffL); }
+
+    /** GPS 1초마다 (메인 스레드) */
+    public void onFix(Location loc) {
+        if (!ready) return;
+        long now = System.currentTimeMillis();
+        double y = loc.getLatitude(), x = loc.getLongitude();
+        float kmh = loc.hasSpeed() ? loc.getSpeed() * 3.6f : 0;
+        boolean hdg = loc.hasBearing() && kmh > 15;
+        float heading = loc.getBearing();
+        double cosLat = Math.cos(Math.toRadians(y));
+
+        if (secLim > 0 && now > secUntil) secLim = 0;
+
+        // ---- 알림 중인 카메라: 지났는지 ----
+        if (active >= 0) {
+            float d = dist(y, x, active, cosLat);
+            float diff = hdg ? angDiff(brg(y, x, active, cosLat), heading) : 0;
+            if (d < 25 || diff > 100 || d > minD + 60) {
+                passCam(active, now);
+                active = -1;
+            } else {
+                minD = Math.min(minD, d);
+                publish(active, d, now);
+                return;
+            }
+        }
+
+        // ---- 새 카메라 찾기: 앞쪽 ±30°, 속도에 따라 300~1000m ----
+        if (hdg) {
+            float range = kmh >= 100 ? 1000 : kmh >= 70 ? 700 : kmh >= 40 ? 450 : 300;
+            int cy = (int) (y * 100), cx = (int) (x * 100);
+            int best = -1;
+            float bestD = Float.MAX_VALUE;
+            for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
+                int[] L = grid.get(key(cy + dy, cx + dx));
+                if (L == null) continue;
+                for (int i : L) {
+                    float d = dist(y, x, i, cosLat);
+                    if (d > range || d >= bestD || d < 25) continue;
+                    if (angDiff(brg(y, x, i, cosLat), heading) > 30) continue;
+                    Long t = passed.get(i);
+                    if (t != null && now - t < 120_000) continue;
+                    best = i;
+                    bestD = d;
+                }
+            }
+            if (best >= 0) {
+                active = best;
+                minD = bestD;
+                sound.cam();
+                publish(best, bestD, now);
+                return;
+            }
+        }
+
+        // ---- 구간단속 중이면 계속 표시 (거리 없음) ----
+        if (secLim > 0) {
+            s.camKind = "구간단속 중";
+            s.camLim = secLim;
+            s.camDist = -1;
+            s.camFixMs = now;
+        } else {
+            s.camLim = 0;
+        }
+    }
+
+    private void passCam(int i, long now) {
+        passed.put(i, now);
+        if (passed.size() > 200) passed.clear();
+        if (type[i] == SEC_S) { secLim = lim[i]; secUntil = now + 30 * 60_000L; }
+        else if (type[i] == SEC_E) secLim = 0;
+    }
+
+    private void publish(int i, float d, long now) {
+        int t = type[i];
+        s.camKind = KIND[t >= 0 && t < KIND.length ? t : 0];
+        s.camLim = lim[i];
+        s.camDist = d;
+        s.camFixMs = now;
+    }
+
+    private float dist(double y, double x, int i, double cosLat) {
+        double dy = (la[i] / 1e6 - y) * 110540, dx = (lo[i] / 1e6 - x) * 111320 * cosLat;
+        return (float) Math.sqrt(dx * dx + dy * dy);
+    }
+
+    private float brg(double y, double x, int i, double cosLat) {
+        double dy = (la[i] / 1e6 - y) * 110540, dx = (lo[i] / 1e6 - x) * 111320 * cosLat;
+        double b = Math.toDegrees(Math.atan2(dx, dy));
+        return (float) (b < 0 ? b + 360 : b);
+    }
+
+    private static float angDiff(float a, float b) {
+        float d = Math.abs(a - b) % 360;
+        return d > 180 ? 360 - d : d;
+    }
+}

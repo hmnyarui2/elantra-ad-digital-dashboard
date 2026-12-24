@@ -8,7 +8,7 @@ import android.media.AudioTrack;
 public final class Sound {
     private static final int SR = 44100;
 
-    private final AudioTrack shift, redline, gA, gB, gC, gD, boot, warm, alert, block;
+    private final AudioTrack shift, redline, gA, gB, gC, gD, boot, warm, alert, block, cam;
 
     public Sound() {
         shift = make(seq(new float[][]{{3000, 70}}, 0.55f, false));
@@ -20,6 +20,7 @@ public final class Sound {
         boot = make(seq(new float[][]{{660, 110}, {0, 30}, {880, 110}, {0, 30}, {1320, 220}}, 0.6f, false));
         warm = make(seq(new float[][]{{1047, 120}, {1319, 120}, {1568, 260}}, 0.6f, false));   // 도-미-솔
         block = make(seq(new float[][]{{392, 110}, {0, 60}, {392, 110}, {0, 60}, {392, 110}}, 0.9f, true));   // 낮은음 3번: 아랫단 불가
+        cam = make(seq(new float[][]{{1568, 90}, {0, 50}, {1568, 90}}, 0.6f, false));   // 띵띵: 단속카메라 앞
         alert = make(seq(new float[][]{{880, 180}, {0, 80}, {660, 260}}, 0.8f, true));
     }
 
@@ -30,6 +31,8 @@ public final class Sound {
     public void warm() { play(warm); }
     /** 시동 점검에서 이상 발견 */
     public void alert() { play(alert); }
+    /** 단속카메라 알림 시작 */
+    public void cam() { play(cam); }
     /** 바로 아랫단으로 내리면 과회전 */
     public void block() { play(block); }
     public void grade(char g) {

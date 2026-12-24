@@ -170,6 +170,17 @@ public final class GaugeView extends View {
             // 주행: 상태바는 평소 숨김 → 그 자리에 RPM 1,000 단위 숫자. 탭·알림·신호 끊김 때만 위에 덮어서 표시
             if (screen == SCR_DRIVE) drive(c, now, stale);
             else drive2(c, now);
+            // 단속 구간에서 제한속도 넘으면 화면 전체 빨갛게 0.3초 깜빡
+            int cl = camLim(now);
+            if (cl > 0 && s.displaySpeed() > cl && (now / 300) % 2 == 0) {
+                p.setColor(0x47FF2828);
+                c.drawRect(0, 0, W, H, p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(14);
+                p.setColor(0xF2FF3B30);
+                c.drawRect(7, 7, W - 7, H - 7, p);
+                p.setStyle(Paint.Style.FILL);
+            }
             if (headerVisible(now)) { rect(c, 0, 0, W, 64, 0, BG); header(c, stale); }
             else {
                 p.setColor(host.sourceOk() ? GREEN : RED);
@@ -191,6 +202,36 @@ public final class GaugeView extends View {
         }
         c.restore();
         postInvalidateOnAnimation();
+    }
+
+    // ---------------- 단속카메라 ----------------
+
+    /** 지금 보여줄 제한속도 (0 = 알림 없음). GPS가 20초 넘게 안 들어오면 끔 */
+    private int camLim(long now) {
+        int l = s.camLim;
+        return l > 0 && now - s.camFixMs < 20_000 ? l : 0;
+    }
+
+    /** 제한속도 표지판: 흰 원 + 빨간 테두리 + 검은 숫자 (세 자리는 글자 조금 작게) */
+    private void camSign(Canvas c, float cx, float cy, float rr, int lim) {
+        p.setColor(WHITE);
+        c.drawCircle(cx, cy, rr, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(rr * 0.2f);
+        p.setColor(RED);
+        c.drawCircle(cx, cy, rr - rr * 0.1f, p);
+        p.setStyle(Paint.Style.FILL);
+        String t = String.valueOf(lim);
+        textVC(c, t, cx, cy, t.length() >= 3 ? rr * 0.82f : rr * 0.95f, 0xFF111111, bigNum, Paint.Align.CENTER);
+    }
+
+    /** 남은 거리 "650 m": 마지막 GPS 뒤 지난 시간만큼 지금 속도로 줄임, 10m 단위 */
+    private void camDist(Canvas c, long now, float x, float y, float size, float unitSize, float gap) {
+        if (s.camDist < 0) return;
+        float d = s.camDist - s.displaySpeed() / 3.6f * (now - s.camFixMs) / 1000f;
+        String t = fmtInt(Math.max(0, Math.round(d / 10f) * 10));
+        text(c, t, x, y, size, WHITE, subNum, Paint.Align.LEFT);
+        text(c, "m", x + gap + width(t, size, subNum), y, unitSize, MUTED, txt, Paint.Align.LEFT);
     }
 
     // ---------------- 공통 ----------------
@@ -455,8 +496,10 @@ public final class GaugeView extends View {
             for (int j = 0; j < mc; j++) mbx[j] = Math.max(40, Math.min(W - 40, mbx[j]));
             if (!moved) break;
         }
+        int camLim = camLim(now);
         for (int j = 0; j < mc; j++) {
             int gk = mg[j];
+            if (camLim > 0 && gr[gk - 1] >= 3500 && gr[gk - 1] <= 5000) continue;   // 단속 알림 자리 (속도 칸 위)
             int rc = gearRoleColor(gk, cur, pow, eco);
             int a = gearFade(gr[gk - 1], lim);
             float cx = mbx[j];
@@ -482,8 +525,16 @@ public final class GaugeView extends View {
         int numCol = stale ? DIM : WHITE;
         text(c, fmtInt(rpm), 705, 418, 120, logic.redlineActive ? RED : numCol, bigNum, Paint.Align.RIGHT);
         text(c, "rpm", 525, 456, 24, MUTED, txt, Paint.Align.CENTER);
-        text(c, fmtInt(s.displaySpeed()), 1075, 418, 120, numCol, bigNum, Paint.Align.RIGHT);
+        float dsp = s.displaySpeed();
+        int camCol = dsp > camLim ? RED : AMBER;
+        text(c, fmtInt(dsp), 1075, 418, 120, camLim > 0 && !stale ? camCol : numCol, bigNum, Paint.Align.RIGHT);
         text(c, "km/h", 955, 456, 24, MUTED, txt, Paint.Align.CENTER);
+        if (camLim > 0) {   // 속도 칸 위: 표지판 + 종류 + 남은 거리
+            float sx = 872, sy = 214, rr = 60;
+            camSign(c, sx, sy, rr, camLim);
+            text(c, s.camKind, sx + rr + 22, sy - 14, 24, camCol, txtB, Paint.Align.LEFT);
+            camDist(c, now, sx + rr + 22, sy + 46, 58, 24, 6);
+        }
         rect(c, 790 - 1.5f, 300, 3, 170, 1.5f, numCol);   // RPM | 속도 구분선
 
         // ---- 레브매칭 결과 칩 (2.5초). 목표는 RPM 바의 단 위치 칸이 대신함 ----
@@ -566,7 +617,18 @@ public final class GaugeView extends View {
         float ix = 950, iw = 270;
         text(c, fmtInt(rpm), ix + iw, 110, 100, logic.redlineActive ? RED : WHITE, bigNum, Paint.Align.RIGHT);
         text(c, "rpm", ix + iw, 144, 22, MUTED, txt, Paint.Align.RIGHT);
-        text(c, fmtInt(s.displaySpeed()), ix + iw, 254, 100, WHITE, bigNum, Paint.Align.RIGHT);
+        int camLim = camLim(now);
+        float dsp = s.displaySpeed();
+        int camCol = dsp > camLim ? RED : AMBER;
+        text(c, fmtInt(dsp), ix + iw, 254, 100, camLim > 0 ? camCol : WHITE, bigNum, Paint.Align.RIGHT);
+        if (camLim > 0) {
+            float sw = width(fmtInt(dsp), 100, bigNum), r2 = 40;
+            camSign(c, ix + iw - sw - 14 - r2, 214, r2, camLim);   // 속도 왼쪽 작은 표지판
+            float sx = ix + 52, sy = 634, rr = 52;                  // 아래: 표지판 + 종류 + 남은 거리
+            camSign(c, sx, sy, rr, camLim);
+            text(c, s.camKind, sx + rr + 18, sy - 12, 22, camCol, txtB, Paint.Align.LEFT);
+            camDist(c, now, sx + rr + 18, sy + 40, 48, 22, 6);
+        }
         text(c, "km/h", ix + iw, 288, 22, MUTED, txt, Paint.Align.RIGHT);
         rect(c, ix + iw - 170, 310, 170, 170, 22, litCol);
         String gs = g == -2 ? "R" : g < 0 ? "–" : g == 0 ? "N" : String.valueOf(g);

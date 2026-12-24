@@ -45,6 +45,12 @@ public final class VehicleState {
     public volatile int speedCalN = 0;
     public volatile float gpsKmh = Float.NaN;
 
+    /** 단속카메라 알림 (CamAlert): camLim 0이면 없음. camDist = camFixMs 때 거리(m), -1이면 거리 없음(구간단속 중) */
+    public volatile int camLim;
+    public volatile String camKind = "";
+    public volatile float camDist = -1;
+    public volatile long camFixMs;
+
     /** 보정 전 CAN 속도: 바퀴 속도(정밀) 우선, 없으면 EMS11 */
     public float rawSpeed() {
         return System.currentTimeMillis() - wheelMs < 500 ? wheelKmh : speedKmh;

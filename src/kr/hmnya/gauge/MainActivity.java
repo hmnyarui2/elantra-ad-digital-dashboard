@@ -41,6 +41,7 @@ public final class MainActivity extends Activity implements GaugeView.Host {
         source = getPreferences(MODE_PRIVATE).getInt("source", 2);
 
         gps = new GpsCal(this, state);
+        gps.cam = new CamAlert(this, state, sound);
         setContentView(new GaugeView(this, state, logic, diag, this));
         sound.boot();
         updater = new Updater(this, state);
@@ -54,11 +55,21 @@ public final class MainActivity extends Activity implements GaugeView.Host {
     }
 
     // ---------------- 절전 / 자동 깨우기 ----------------
-    // 충전기는 시동(ACC) 켤 때만 전원: 충전 시작 → WakeService가 깨움, 충전 끊김 → 바로 절전.
-    // 충전 중인데 엔진 꺼짐(rpm 0)이 1분 → 절전. 그 상태로 다시 시동 걸리면(rpm 들어옴) 깨움.
+    // 충전기는 시동(ACC) 켤 때만 전원: 충전 시작 → WakeService가 깨움.
+    // 엔진 꺼짐(rpm 0 또는 rpm 안 들어옴)이 1분 → 절전 (키를 빼서 충전이 끊겨도 1분 기다림).
+    // 화면을 만지고 있으면 마지막 터치 1분 뒤까지 미룸. 꺼진 뒤 만져서 화면이 켜지면 다시 깨어 있음.
+    // 키 ACC로 절전한 뒤 다시 시동 걸리면(rpm 들어옴) 깨움.
     private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean asleep = false;
     private long engineOffSince = 0;
+    private long lastTouch = 0;
+
+    @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        lastTouch = System.currentTimeMillis();
+        if (asleep) wakeUp();
+    }
 
     private final android.content.BroadcastReceiver sleepRx = new android.content.BroadcastReceiver() {
         @Override public void onReceive(android.content.Context c, android.content.Intent i) { goSleep(); }
@@ -81,7 +92,8 @@ public final class MainActivity extends Activity implements GaugeView.Host {
                 return;
             }
             if (engineOffSince == 0) engineOffSince = now;
-            if (!asleep && now - engineOffSince >= Config.SLEEP_AFTER_ENGINE_OFF_MS) goSleep();
+            if (!asleep && now - engineOffSince >= Config.SLEEP_AFTER_ENGINE_OFF_MS
+                    && now - lastTouch >= Config.SLEEP_AFTER_ENGINE_OFF_MS) goSleep();
         }
     };
 
