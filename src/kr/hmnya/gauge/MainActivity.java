@@ -25,6 +25,8 @@ public final class MainActivity extends Activity implements GaugeView.Host {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setShowWhenLocked(true);   // 잠금 화면 위로 뜨고
+        setTurnScreenOn(true);     // 앞으로 나올 때 화면 켬 (자동 깨우기)
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
         state = new VehicleState();
@@ -43,11 +45,84 @@ public final class MainActivity extends Activity implements GaugeView.Host {
         sound.boot();
         updater = new Updater(this, state);
         updater.start();
+
+        // 자동 깨우기·절전
+        WakeService.start(this);
+        registerReceiver(sleepRx, new android.content.IntentFilter(WakeService.ACTION_SLEEP));
+        main.post(powerTick);
+        askAdminOnce();
+    }
+
+    // ---------------- 절전 / 자동 깨우기 ----------------
+    // 충전기는 시동(ACC) 켤 때만 전원: 충전 시작 → WakeService가 깨움, 충전 끊김 → 바로 절전.
+    // 충전 중인데 엔진 꺼짐(rpm 0)이 1분 → 절전. 그 상태로 다시 시동 걸리면(rpm 들어옴) 깨움.
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean asleep = false;
+    private long engineOffSince = 0;
+
+    private final android.content.BroadcastReceiver sleepRx = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context c, android.content.Intent i) { goSleep(); }
+    };
+
+    private boolean charging() {
+        android.content.Intent b = registerReceiver(null, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+        return b != null && b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0;
+    }
+
+    private final Runnable powerTick = new Runnable() {
+        @Override public void run() {
+            main.postDelayed(this, 1000);
+            if (demoOn || source != 2) { engineOffSince = 0; return; }   // 시뮬레이터·가짜 주행 땐 안 건드림
+            long now = System.currentTimeMillis();
+            boolean engineOn = now - state.rpmMs < 3000 && state.rpm > 300;
+            if (engineOn) {
+                engineOffSince = 0;
+                if (asleep && charging()) WakeService.wake(MainActivity.this);
+                return;
+            }
+            if (engineOffSince == 0) engineOffSince = now;
+            if (!asleep && now - engineOffSince >= Config.SLEEP_AFTER_ENGINE_OFF_MS) goSleep();
+        }
+    };
+
+    private void goSleep() {
+        if (asleep) return;
+        asleep = true;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        android.app.admin.DevicePolicyManager dpm = (android.app.admin.DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+        android.content.ComponentName adm = new android.content.ComponentName(this, AdminReceiver.class);
+        if (dpm != null && dpm.isAdminActive(adm)) {
+            try { dpm.lockNow(); } catch (Exception ignored) {}   // 권한 있으면 바로 화면 끔, 없으면 화면 꺼짐 시간대로
+        }
+    }
+
+    private void wakeUp() {
+        asleep = false;
+        engineOffSince = 0;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    /** 처음 한 번만: 절전 때 화면 바로 끄는 권한 요청 (거절하면 다시 안 물음) */
+    private void askAdminOnce() {
+        android.content.SharedPreferences sp = getPreferences(MODE_PRIVATE);
+        if (sp.getBoolean("adminAsked", false)) return;
+        sp.edit().putBoolean("adminAsked", true).apply();
+        android.content.Intent it = new android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
+        it.putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, new android.content.ComponentName(this, AdminReceiver.class));
+        it.putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, "시동이 꺼지면 게이지 화면을 바로 끄는 데만 써요.");
+        try { startActivity(it); } catch (Exception ignored) {}
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent i) {
+        super.onNewIntent(i);
+        if (i != null && i.getBooleanExtra("wake", false)) wakeUp();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (asleep && (charging() || demoOn || source != 2)) wakeUp();   // 직접 화면 켜고 들어와도 다시 켜짐 유지
         immersive();
         startSource();
         gps.start();
@@ -55,6 +130,8 @@ public final class MainActivity extends Activity implements GaugeView.Host {
 
     @Override
     protected void onDestroy() {
+        main.removeCallbacks(powerTick);
+        try { unregisterReceiver(sleepRx); } catch (Exception ignored) {}
         updater.stop();
         super.onDestroy();
     }
@@ -63,7 +140,8 @@ public final class MainActivity extends Activity implements GaugeView.Host {
     protected void onPause() {
         super.onPause();
         demo.stop();
-        ble.stop();
+        // 엔진만 꺼진 절전(충전은 그대로 = 키 ACC)이면 동글 연결 유지 → 다시 시동 걸면 rpm 보고 깨움
+        if (!(asleep && charging())) ble.stop();
         pc.stop();
         diag.stopLog();
         gps.stop();

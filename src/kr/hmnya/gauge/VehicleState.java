@@ -28,6 +28,7 @@ public final class VehicleState {
     public volatile float longG = Float.NaN;
 
     public volatile long lastFrameMs;
+    public volatile long rpmMs;        // EMS11(rpm) 마지막 수신. 시동 꺼지면 EMS가 멈춰도 바디 프레임은 계속 올 수 있어서 따로 둠
     public volatile int framesPerSec;
     /** 동글 OTA 상태 (0x7FD): 0 대기 1 Wi-Fi 연결 중 2 Wi-Fi 못 찾음 3 확인 중 4 최신 5 받는 중 6 실패 7 주행 중이라 미룸 8 Wi-Fi 미설정 9 재부팅 */
     public volatile int dongleOta = 0, dongleOtaProg = 0;

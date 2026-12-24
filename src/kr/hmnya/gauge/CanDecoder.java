@@ -46,6 +46,7 @@ public final class CanDecoder {
         switch (id) {
             case 0x316: // EMS11
                 s.rpm = bits(d, off, 16, 16) * 0.25f;
+                s.rpmMs = now;
                 s.speedKmh = bits(d, off, 48, 8);
                 listener.onEngineUpdate(now);
                 break;

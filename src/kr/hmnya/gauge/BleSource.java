@@ -66,6 +66,7 @@ public final class BleSource {
     }
 
     public void start() {
+        if (running) return;   // 절전 중 연결 유지한 채 다시 켜질 때 중복 스캔 방지
         running = true;
         scan();
     }

@@ -143,7 +143,9 @@ echo "빌드 버전: $VNAME"
 
 echo "[1/5] 매니페스트"
 ASSETS=(); [ -d assets ] && ASSETS=(-A assets)   # 폰트 등 (assets/fonts/*.ttf)
-"$BT/aapt2" link -o build/base.apk -I "$PLAT" --manifest AndroidManifest.xml "${ASSETS[@]}" \
+RES=()                                           # res/xml/device_admin.xml 등 (자바에서 R 클래스는 안 씀)
+if [ -d res ]; then "$BT/aapt2" compile --dir res -o build/res.zip && RES=(build/res.zip); fi
+"$BT/aapt2" link -o build/base.apk -I "$PLAT" --manifest AndroidManifest.xml "${ASSETS[@]}" "${RES[@]}" \
   --min-sdk-version 26 --target-sdk-version 28 --replace-version --version-code "$VCODE" --version-name "$VNAME"
 
 echo "[2/5] 자바 컴파일"
