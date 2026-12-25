@@ -50,6 +50,10 @@ public final class VehicleState {
     public volatile String camKind = "";
     public volatile float camDist = -1;
     public volatile long camFixMs;
+    /** 구간단속 중 (CamAlert): secLim 0이면 아님. secRemain = secFixMs 때 남은 거리(m), -1이면 모름 */
+    public volatile int secLim;
+    public volatile float secAvg, secRemain = -1, secTotal;
+    public volatile long secFixMs;
 
     /** 보정 전 CAN 속도: 바퀴 속도(정밀) 우선, 없으면 EMS11 */
     public float rawSpeed() {

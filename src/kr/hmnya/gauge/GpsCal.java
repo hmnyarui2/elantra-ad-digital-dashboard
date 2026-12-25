@@ -48,6 +48,7 @@ public final class GpsCal implements LocationListener {
     public void stop() {
         try { if (lm != null) lm.removeUpdates(this); } catch (Exception ignored) {}
         s.camLim = 0;
+        s.secLim = 0;
     }
 
     /** 처음부터 다시 학습 */
