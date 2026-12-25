@@ -100,7 +100,7 @@ public final class DriveLogic implements CanDecoder.Listener {
     private boolean prevClutch;
 
     // 사운드 반복 타이밍
-    private long lastShiftBeep, lastRedBeep;
+    private long lastShiftBeep, lastRedBeep, lastOverChime;
 
     // 통계
     public final List<Shot> shots = new ArrayList<>();
@@ -162,6 +162,9 @@ public final class DriveLogic implements CanDecoder.Listener {
         boolean shift = !red && !s.clutch && rpm >= Math.min(Config.SHIFT_RPM, redlineNow - 500);
         shiftActive = shift;
         if (shift && now - lastShiftBeep >= 220) { sound.shift(); lastShiftBeep = now; }
+
+        // ---- 단속 카메라 앞 제한속도 초과(구간단속은 평균 초과) 동안 킨콘 반복 ----
+        if (s.overLimit(now) && now - lastOverChime >= 1150) { sound.overspeed(); lastOverChime = now; }
 
         gearFilter(now);
         gTrack(now);

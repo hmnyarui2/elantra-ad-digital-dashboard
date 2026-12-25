@@ -54,6 +54,25 @@ public final class VehicleState {
     public volatile int secLim;
     public volatile float secAvg, secRemain = -1, secTotal;
     public volatile long secFixMs;
+    /** 구간단속 중 끝 카메라까지 거리 (secEndFixMs 때, -1 = 안 잡힘) */
+    public volatile float secEndDist = -1;
+    public volatile long secEndFixMs;
+
+    /** 단속 카메라 앞에서 제한속도 넘음(구간단속 중엔 구간 평균이 넘음). GPS 20초 넘게 없으면 아님 — 화면 깜빡임·킨콘과 같은 기준 */
+    public boolean overLimit(long now) {
+        int cl = camLim > 0 && now - camFixMs < 20_000 ? camLim : 0;
+        if (cl > 0) return displaySpeed() > cl;
+        int sl = secLim > 0 && now - secFixMs < 20_000 ? secLim : 0;
+        if (sl <= 0) return false;
+        if (secAvg > sl) return true;
+        // 끝 카메라 300m 안: 지점 속도도 찍으니 순간 속도도 봄
+        float ed = secEndDist;
+        if (ed >= 0 && now - secEndFixMs < 20_000) {
+            ed -= displaySpeed() / 3.6f * (now - secEndFixMs) / 1000f;
+            if (ed <= 300 && displaySpeed() > sl) return true;
+        }
+        return false;
+    }
 
     /** 보정 전 CAN 속도: 바퀴 속도(정밀) 우선, 없으면 EMS11 */
     public float rawSpeed() {

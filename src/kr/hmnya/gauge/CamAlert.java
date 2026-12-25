@@ -108,6 +108,7 @@ public final class CamAlert {
             passed.clear();
         }
         if (m == null && !ready) return;
+        s.secEndDist = -1;   // 이번 GPS에서 구간 끝 카메라 잡히면 publish가 다시 넣음
         long now = System.currentTimeMillis();
         double y = loc.getLatitude(), x = loc.getLongitude();
         float kmh = loc.hasSpeed() ? loc.getSpeed() * 3.6f : 0;
@@ -132,6 +133,7 @@ public final class CamAlert {
             float d = m.aheadDist;
             if (mActive >= 0 && c != mActive) {   // 경로에서 사라짐: 바로 앞이었으면 지나간 것
                 if (mLastD < 80) passCam(mActive, now);
+                if (c < 0) sound.camLeave();      // 바로 다른 카메라로 넘어가면 '잡음' 소리만
                 mActive = -1;
             }
             if (c >= 0) {
@@ -152,6 +154,7 @@ public final class CamAlert {
             float diff = hdg ? angDiff(brg(y, x, active, cosLat), heading) : 0;
             if (d < 25 || diff > 100 || d > minD + 60) {
                 passCam(active, now);
+                sound.camLeave();
                 active = -1;
             } else {
                 minD = Math.min(minD, d);
@@ -221,7 +224,12 @@ public final class CamAlert {
 
     private void publish(int i, float d, long now) {
         int t = cType(i);
-        if (secLim > 0 && t == SEC_E) { s.camLim = 0; return; }   // 구간 안: 끝 카메라는 구간 화면 그대로
+        if (secLim > 0 && t == SEC_E) {   // 구간 안: 끝 카메라는 구간 화면 그대로, 거리만 (300m 안 순간 속도 경고용)
+            s.camLim = 0;
+            s.secEndDist = d;
+            s.secEndFixMs = now;
+            return;
+        }
         s.camKind = KIND[t >= 0 && t < KIND.length ? t : 0];
         s.camLim = cLim(i);
         s.camDist = d;

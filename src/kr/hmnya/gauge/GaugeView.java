@@ -171,9 +171,7 @@ public final class GaugeView extends View {
             if (screen == SCR_DRIVE) drive(c, now, stale);
             else drive2(c, now);
             // 단속 카메라 앞에서 제한속도 넘으면(구간단속 중엔 구간 평균이 넘으면) 화면 전체 빨갛게 0.3초 깜빡
-            int cl = camLim(now), sl = cl > 0 ? 0 : secLim(now);
-            boolean overNow = cl > 0 ? s.displaySpeed() > cl : sl > 0 && s.secAvg > sl;
-            if (overNow && (now / 300) % 2 == 0) {
+            if (s.overLimit(now) && (now / 300) % 2 == 0) {   // 킨콘과 같은 기준 (구간 끝 카메라 300m 안은 순간 속도도)
                 p.setColor(0x47FF2828);
                 c.drawRect(0, 0, W, H, p);
                 p.setStyle(Paint.Style.STROKE);

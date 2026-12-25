@@ -8,7 +8,7 @@ import android.media.AudioTrack;
 public final class Sound {
     private static final int SR = 44100;
 
-    private final AudioTrack shift, redline, gA, gB, gC, gD, boot, warm, alert, block, cam;
+    private final AudioTrack shift, redline, gA, gB, gC, gD, boot, warm, alert, block, cam, leave, over;
 
     public Sound() {
         shift = make(seq(new float[][]{{3000, 70}}, 0.55f, false));
@@ -20,7 +20,9 @@ public final class Sound {
         boot = make(seq(new float[][]{{660, 110}, {0, 30}, {880, 110}, {0, 30}, {1320, 220}}, 0.6f, false));
         warm = make(seq(new float[][]{{1047, 120}, {1319, 120}, {1568, 260}}, 0.6f, false));   // 도-미-솔
         block = make(seq(new float[][]{{392, 110}, {0, 60}, {392, 110}, {0, 60}, {392, 110}}, 0.9f, true));   // 낮은음 3번: 아랫단 불가
-        cam = make(seq(new float[][]{{1568, 90}, {0, 50}, {1568, 90}}, 0.6f, false));   // 띵띵: 단속카메라 앞
+        cam = make(bells(new double[][]{{3135.96, 0, 0.45, 8}}));   // 킨 (G7): 단속카메라 잡음
+        leave = make(bells(new double[][]{{2093.0, 0, 0.45, 8}, {3135.96, 0.15, 0.45, 8}, {4186.01, 0.30, 0.55, 7}}));   // C7-G7-C8: 알림 끝
+        over = make(bells(new double[][]{{2489.02, 0, 0.45, 8}, {2217.46, 0.36, 0.6, 6.5}}));   // 킨콘 (D#7 → C#7): 제한속도 넘는 동안 반복
         alert = make(seq(new float[][]{{880, 180}, {0, 80}, {660, 260}}, 0.8f, true));
     }
 
@@ -33,6 +35,10 @@ public final class Sound {
     public void alert() { play(alert); }
     /** 단속카메라 알림 시작 */
     public void cam() { play(cam); }
+    /** 단속카메라 알림 끝 (지나감 / 경로에서 사라짐) */
+    public void camLeave() { play(leave); }
+    /** 제한속도 초과 차임 (DriveLogic이 1.15초마다) */
+    public void overspeed() { play(over); }
     /** 바로 아랫단으로 내리면 과회전 */
     public void block() { play(block); }
     public void grade(char g) {
@@ -50,6 +56,37 @@ public final class Sound {
             t.reloadStaticData();
             t.play();
         } catch (IllegalStateException ignored) {
+        }
+    }
+
+    /** 기계식 차임: 금속 막대들 {주파수Hz, 시작초, 길이초, 감쇠} (배음비 1, 2.756, 5.404) */
+    private static short[] bells(double[][] notes) {
+        int total = 0;
+        for (double[] b : notes) total = Math.max(total, (int) (SR * (b[1] + b[2])));
+        float[] mix = new float[total];
+        for (int i = 0; i < notes.length; i++) {
+            double[] b = notes[i];
+            bar(mix, (int) (SR * b[1]), (int) (SR * b[2]), b[0], b[3], i + 1);
+        }
+        float peak = 0;
+        for (float v : mix) peak = Math.max(peak, Math.abs(v));
+        short[] out = new short[mix.length];
+        for (int i = 0; i < mix.length; i++) out[i] = (short) (mix[i] / peak * 0.9f * 32767);
+        return out;
+    }
+
+    private static void bar(float[] mix, int at, int n, double f, double decay, long seed) {
+        java.util.Random rnd = new java.util.Random(seed);
+        int atk = SR / 500, click = (int) (SR * 0.006), end = SR / 50;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SR;
+            double v = Math.sin(2 * Math.PI * f * t) * Math.exp(-decay * t)
+                    + 0.45 * Math.sin(2 * Math.PI * f * 2.756 * t) * Math.exp(-decay * 2.2 * t)
+                    + 0.18 * Math.sin(2 * Math.PI * f * 5.404 * t) * Math.exp(-decay * 4 * t);
+            if (i < atk) v *= i / (double) atk;
+            if (i < click) v += rnd.nextGaussian() * 0.25 * (1 - i / (double) click);   // 망치가 때리는 딸깍
+            if (i > n - end) v *= (n - i) / (double) end;
+            mix[at + i] += (float) (v / 1.6);
         }
     }
 
