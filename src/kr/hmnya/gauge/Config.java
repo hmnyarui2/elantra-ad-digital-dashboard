@@ -49,6 +49,8 @@ public final class Config {
     // ---- 앱 자동 업데이트 (GitHub Releases) ----
     /** 최신 릴리스 파일 주소. version.json, avante-gauge.apk 두 개를 올림 */
     public static final String UPDATE_BASE = "https://github.com/hmnyarui2/elantra-ad-digital-dashboard/releases/latest/download/";
+    /** 도로망 지도 (단속카메라 맵매칭): 고정 릴리스 'roads' (./build.sh roads-release) */
+    public static final String MAP_BASE = "https://github.com/hmnyarui2/elantra-ad-digital-dashboard/releases/download/roads/";
     /** 인터넷 연결돼 있을 때 확인 주기 */
     public static final long UPDATE_INTERVAL_MS = 10 * 60 * 1000L;
 

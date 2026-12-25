@@ -338,6 +338,7 @@ public final class GaugeView extends View {
     /** 상태바 오른쪽 문구. 알림(업데이트·점검·동글·호환)이면 hdrBold/hdrCol 설정 + 바뀐 시각 기록 */
     private String headerMsg(long now) {
         String up = Updater.status;
+        if (up.isEmpty()) up = MapUpdater.status;   // 도로망 지도 받는 중
         String chk = logic.checkMsg;
         boolean showChk = chk != null && now - logic.checkMsgMs < 8000;
         String ver; int vc; boolean alert = true;

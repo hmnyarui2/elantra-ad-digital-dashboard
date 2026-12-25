@@ -1,5 +1,7 @@
 # 빌드 결과
 build/
+# 도로망 지도 (GitHub 'roads' 릴리스로만 올림, 약 55MB)
+maps/
 firmware/*/build/
 *.apk
 

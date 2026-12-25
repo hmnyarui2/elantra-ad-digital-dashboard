@@ -7,6 +7,7 @@
 #       ./build.sh beta-old  → 최신 릴리스만 남기고 이전 앱 릴리스를 beta(프리릴리스)로 표시
 #       ./build.sh fw-flash  → 동글 펌웨어 빌드 후 USB로 올림
 #       ./build.sh fw-release → 동글 펌웨어 빌드 후 GitHub에 올림 (동글이 Wi-Fi 잡히면 자동 업데이트)
+#       ./build.sh roads-release → 도로망 지도(maps/)를 GitHub에 올림 (폰이 인터넷 잡히면 받음)
 set -e
 cd "$(dirname "$0")"
 
@@ -75,6 +76,22 @@ if [ "$1" = "logs" ]; then
   mkdir -p logs
   adb pull /sdcard/Android/data/kr.hmnya.gauge/files/. logs/
   ls -l logs/*.csv
+  exit 0
+fi
+
+# ---------------- 도로망 지도 (단속카메라 맵매칭) ----------------
+# maps/roads.bin.gz + maps/roads.json 을 GitHub 'roads' 릴리스에 올림 → 폰이 인터넷 잡히면 받음 (약 55MB, 데이터 망도).
+# 지도 파일은 저장소에 커밋 안 함 (.gitignore의 maps/). 국토부 표준노드링크가 새로 나오면 다시 만들어서 올림.
+if [ "$1" = "roads-release" ]; then
+  REPO=hmnyarui2/elantra-ad-digital-dashboard
+  command -v gh >/dev/null || { echo "gh가 없어요: brew install gh && gh auth login"; exit 1; }
+  [ -f maps/roads.bin.gz ] && [ -f maps/roads.json ] || { echo "maps/roads.bin.gz, maps/roads.json 이 없어요"; exit 1; }
+  gh release view roads --repo "$REPO" >/dev/null 2>&1 || \
+    gh release create roads --repo "$REPO" --title "도로망 지도" --notes "단속카메라 맵매칭용 도로망(국토교통부 표준노드링크) + 단속카메라. 항상 이 릴리스의 파일을 덮어씀" --latest=false
+  # 지도 먼저, json 나중 (json이 없는 지도를 가리키지 않게)
+  gh release upload roads maps/roads.bin.gz --repo "$REPO" --clobber
+  gh release upload roads maps/roads.json --repo "$REPO" --clobber
+  echo "지도 올림: $(cat maps/roads.json) → 폰이 인터넷 잡히면 받음 (상태바에 '지도 받는 중')"
   exit 0
 fi
 

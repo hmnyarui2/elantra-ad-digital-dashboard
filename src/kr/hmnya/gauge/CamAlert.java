@@ -13,8 +13,11 @@ import java.util.HashMap;
  * 데이터: assets/cams.bin (전국무인교통단속카메라표준데이터에서 주정차 단속 빼고 제한속도 있는 것만)
  *   int 'CAM2', int 개수, 그 다음 카메라마다 int 위도×1e6, int 경도×1e6, byte 제한속도,
  *   byte 종류(0 과속 1 신호·과속 2 구간 시작 3 구간 끝), ushort 구간 길이(10m 단위, 구간 시작만, 0 = 모름)
- * 카메라 방향 정보가 없어서 "진행 방향 ±30° 안, 앞쪽 일정 거리 안"의 가장 가까운 카메라를 잡음.
- * 지나가면(뒤로 감 / 25m 안 / 멀어짐) 끝, 2분 동안 같은 카메라 다시 안 잡음.
+ * 도로망 지도(roads.bin, MapUpdater가 받음)가 있으면: 맵매칭으로 지금 도로·방향을 잡고 앞쪽 경로 위 링크에 붙은 카메라만 (RoadMap).
+ *   → 옆길·분리된 도로의 반대 방향 카메라 안 잡음. 경로에서 사라질 때 80m 안이었으면 "지나감".
+ * 지도 없으면(받기 전): 카메라 방향 정보가 없어서 "진행 방향 ±30° 안, 앞쪽 일정 거리 안"의 가장 가까운 카메라를 잡음.
+ *   지나가면(뒤로 감 / 25m 안 / 멀어짐) 끝.
+ * 지나간 카메라는 2분 동안 다시 안 잡음.
  * 결과는 VehicleState.cam* 에 넣고, 화면은 GPS 사이 시간을 속도로 채워 거리를 줄여 보여줌.
  */
 public final class CamAlert {
@@ -23,6 +26,12 @@ public final class CamAlert {
 
     private final VehicleState s;
     private final Sound sound;
+    private final Context app;
+    /** 도로망 지도 (없으면 null → 예전 방식) */
+    private volatile RoadMap map;
+    private RoadMap mm;               // 이번 GPS에서 쓰는 지도 (카메라 번호가 지도 기준인지)
+    private int mActive = -1;         // 지도 방식: 알림 중인 카메라
+    private float mLastD;             //            그 카메라까지 마지막 거리
     private volatile boolean ready;
     private int[] la, lo;
     private byte[] lim, type;
@@ -41,8 +50,18 @@ public final class CamAlert {
     public CamAlert(Context c, VehicleState s, Sound sound) {
         this.s = s;
         this.sound = sound;
-        final Context app = c.getApplicationContext();
-        new Thread(() -> load(app), "cams").start();
+        app = c.getApplicationContext();
+        new Thread(() -> { load(app); loadMap(); }, "cams").start();
+    }
+
+    /** 폰에 받아 둔 도로망 지도 열기 (MapUpdater가 새로 받은 뒤에도 부름) */
+    public void loadMap() {
+        try {
+            java.io.File f = MapUpdater.file(app);
+            if (f.exists()) map = RoadMap.open(f);
+        } catch (Throwable ignored) {
+            // 깨진 파일 → 예전 방식
+        }
     }
 
     private void load(Context c) {
@@ -82,7 +101,13 @@ public final class CamAlert {
 
     /** GPS 1초마다 (메인 스레드) */
     public void onFix(Location loc) {
-        if (!ready) return;
+        RoadMap m = map;
+        if (m != mm) {   // 지도 새로 열림 → 카메라 번호 바뀜
+            mm = m;
+            active = mActive = -1;
+            passed.clear();
+        }
+        if (m == null && !ready) return;
         long now = System.currentTimeMillis();
         double y = loc.getLatitude(), x = loc.getLongitude();
         float kmh = loc.hasSpeed() ? loc.getSpeed() * 3.6f : 0;
@@ -96,6 +121,29 @@ public final class CamAlert {
             secRun += mps * Math.min(5000, now - secLast) / 1000f;
             secLast = now;
             if (now > secUntil || (secTotal > 0 && secRun > secTotal + 2000)) secLim = 0;
+        }
+
+        float range = kmh >= 100 ? 1000 : kmh >= 70 ? 700 : kmh >= 40 ? 450 : 300;
+
+        // ---- 지도 방식 ----
+        if (m != null) {
+            m.match(y, x, heading, hdg, now);
+            int c = m.curLink >= 0 ? m.camAhead(range, passed, now) : -1;
+            float d = m.aheadDist;
+            if (mActive >= 0 && c != mActive) {   // 경로에서 사라짐: 바로 앞이었으면 지나간 것
+                if (mLastD < 80) passCam(mActive, now);
+                mActive = -1;
+            }
+            if (c >= 0) {
+                if (c != mActive && !(secLim > 0 && cType(c) == SEC_E)) sound.cam();
+                mActive = c;
+                mLastD = d;
+                publish(c, Math.max(0, d), now);
+            } else {
+                s.camLim = 0;
+            }
+            publishSec(now);
+            return;
         }
 
         // ---- 알림 중인 카메라: 지났는지 ----
@@ -115,7 +163,6 @@ public final class CamAlert {
 
         // ---- 새 카메라 찾기: 앞쪽 ±30°, 속도에 따라 300~1000m ----
         if (hdg) {
-            float range = kmh >= 100 ? 1000 : kmh >= 70 ? 700 : kmh >= 40 ? 450 : 300;
             int cy = (int) (y * 100), cx = (int) (x * 100);
             int best = -1;
             float bestD = Float.MAX_VALUE;
@@ -135,7 +182,7 @@ public final class CamAlert {
             if (best >= 0) {
                 active = best;
                 minD = bestD;
-                if (!(secLim > 0 && type[best] == SEC_E)) sound.cam();
+                if (!(secLim > 0 && cType(best) == SEC_E)) sound.cam();
                 publish(best, bestD, now);
                 publishSec(now);
                 return;
@@ -160,20 +207,23 @@ public final class CamAlert {
     private void passCam(int i, long now) {
         passed.put(i, now);
         if (passed.size() > 200) passed.clear();
-        if (type[i] == SEC_S) {
-            secLim = lim[i];
+        if (cType(i) == SEC_S) {
+            secLim = cLim(i);
             secStart = secLast = now;
             secUntil = now + 30 * 60_000L;
             secRun = 0;
-            secTotal = secLen[i] * 10f;
-        } else if (type[i] == SEC_E) secLim = 0;
+            secTotal = mm != null ? mm.camSecLen(i) : secLen[i] * 10f;
+        } else if (cType(i) == SEC_E) secLim = 0;
     }
 
+    private int cType(int i) { return mm != null ? mm.camType(i) : type[i]; }
+    private int cLim(int i) { return mm != null ? mm.camLim(i) : lim[i]; }
+
     private void publish(int i, float d, long now) {
-        int t = type[i];
+        int t = cType(i);
         if (secLim > 0 && t == SEC_E) { s.camLim = 0; return; }   // 구간 안: 끝 카메라는 구간 화면 그대로
         s.camKind = KIND[t >= 0 && t < KIND.length ? t : 0];
-        s.camLim = lim[i];
+        s.camLim = cLim(i);
         s.camDist = d;
         s.camFixMs = now;
     }

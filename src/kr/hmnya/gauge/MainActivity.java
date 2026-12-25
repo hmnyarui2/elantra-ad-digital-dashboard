@@ -14,6 +14,7 @@ public final class MainActivity extends Activity implements GaugeView.Host {
     private BleSource ble;
     private TcpSource pc;
     private Updater updater;
+    private MapUpdater mapUpdater;
     private CanDiag diag;
     private GpsCal gps;
     /** 실제 입력: 1 PC 시뮬레이터, 2 BLE 동글 (마지막 선택 기억) */
@@ -42,6 +43,8 @@ public final class MainActivity extends Activity implements GaugeView.Host {
 
         gps = new GpsCal(this, state);
         gps.cam = new CamAlert(this, state, sound);
+        mapUpdater = new MapUpdater(this, gps.cam);
+        mapUpdater.start();
         setContentView(new GaugeView(this, state, logic, diag, this));
         sound.boot();
         updater = new Updater(this, state);
@@ -145,6 +148,7 @@ public final class MainActivity extends Activity implements GaugeView.Host {
         main.removeCallbacks(powerTick);
         try { unregisterReceiver(sleepRx); } catch (Exception ignored) {}
         updater.stop();
+        mapUpdater.stop();
         super.onDestroy();
     }
 
