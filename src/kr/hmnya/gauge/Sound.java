@@ -71,7 +71,7 @@ public final class Sound {
         float peak = 0;
         for (float v : mix) peak = Math.max(peak, Math.abs(v));
         short[] out = new short[mix.length];
-        for (int i = 0; i < mix.length; i++) out[i] = (short) (mix[i] / peak * 0.9f * 32767);
+        for (int i = 0; i < mix.length; i++) out[i] = (short) (mix[i] / peak * 0.36f * 32767);   // 벨은 배음이 많아 크게 들림 → 40%
         return out;
     }
 

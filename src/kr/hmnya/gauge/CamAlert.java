@@ -124,12 +124,15 @@ public final class CamAlert {
             if (now > secUntil || (secTotal > 0 && secRun > secTotal + 2000)) secLim = 0;
         }
 
-        float range = kmh >= 100 ? 1000 : kmh >= 70 ? 700 : kmh >= 40 ? 450 : 300;
+        // 알림 시작 거리: 카메라까지 25초 남았을 때 (200~1000m)
+        float range = Math.max(200, Math.min(1000, kmh / 3.6f * 25));
 
         // ---- 지도 방식 ----
         if (m != null) {
             m.match(y, x, heading, hdg, now);
-            int c = m.curLink >= 0 ? m.camAhead(range, passed, now) : -1;
+            // 알림 중인 카메라는 속도를 줄여 범위가 줄어도 지나갈 때까지 유지
+            float r2 = mActive >= 0 ? Math.max(range, mLastD + 100) : range;
+            int c = m.curLink >= 0 ? m.camAhead(r2, passed, now) : -1;
             float d = m.aheadDist;
             if (mActive >= 0 && c != mActive) {   // 경로에서 사라짐: 바로 앞이었으면 지나간 것
                 if (mLastD < 80) passCam(mActive, now);
