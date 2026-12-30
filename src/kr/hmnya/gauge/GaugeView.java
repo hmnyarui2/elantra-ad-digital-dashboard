@@ -768,7 +768,7 @@ public final class GaugeView extends View {
     private long turnStart;
     /** 0.4초 켜짐 / 0.4초 꺼짐 (켠 순간부터 켜짐으로 시작) */
     private boolean turnBlink(long now) {
-        return ((now - turnStart) / 400) % 2 == 0;
+        return ((now - turnStart) / 350) % 2 == 0;
     }
 
     private final android.graphics.Matrix gm = new android.graphics.Matrix();
