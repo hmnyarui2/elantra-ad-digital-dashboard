@@ -83,7 +83,9 @@ public final class RoadMap {
     public double camLat(int c) { return cams.getInt(c * 12) / 1e6; }
     public double camLon(int c) { return cams.getInt(c * 12 + 4) / 1e6; }
     public int camLim(int c) { return cams.get(c * 12 + 8); }
-    public int camType(int c) { return cams.get(c * 12 + 9); }
+    public int camType(int c) { return cams.get(c * 12 + 9) & 0x0F; }
+    /** 어린이보호구역 카메라 (경고 여유 없음) */
+    public boolean camSchool(int c) { return (cams.get(c * 12 + 9) & 0x10) != 0; }
     /** 구간 길이 m (구간 시작만, 0 = 모름) */
     public float camSecLen(int c) { return (cams.getShort(c * 12 + 10) & 0xffff) * 10f; }
 

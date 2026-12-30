@@ -32,6 +32,8 @@ public final class CamAlert {
     private RoadMap mm;               // 이번 GPS에서 쓰는 지도 (카메라 번호가 지도 기준인지)
     private int mActive = -1;         // 지도 방식: 알림 중인 카메라
     private float mLastD;             //            그 카메라까지 마지막 거리
+    private boolean foundPlayed;      // 지금 카메라의 '잡음' 소리를 울렸는지 (화면은 40초 전, 소리는 25초 전)
+    private boolean secSchool;        // 구간단속이 어린이보호구역인지
     private volatile boolean ready;
     private int[] la, lo;
     private byte[] lim, type;
@@ -124,8 +126,9 @@ public final class CamAlert {
             if (now > secUntil || (secTotal > 0 && secRun > secTotal + 2000)) secLim = 0;
         }
 
-        // 알림 시작 거리: 카메라까지 25초 남았을 때 (200~1000m)
-        float range = Math.max(200, Math.min(1000, kmh / 3.6f * 25));
+        // 화면 표시: 카메라까지 40초 남았을 때 (300~1500m), '잡음' 소리: 25초 남았을 때 (200~1000m)
+        float range = Math.max(300, Math.min(1500, kmh / 3.6f * 40));
+        float soundRange = Math.max(200, Math.min(1000, kmh / 3.6f * 25));
 
         // ---- 지도 방식 ----
         if (m != null) {
@@ -136,13 +139,14 @@ public final class CamAlert {
             float d = m.aheadDist;
             if (mActive >= 0 && c != mActive) {   // 경로에서 사라짐: 바로 앞이었으면 지나간 것
                 if (mLastD < 80) passCam(mActive, now);
-                if (c < 0) sound.camLeave();      // 바로 다른 카메라로 넘어가면 '잡음' 소리만
+                if (c < 0 && foundPlayed) sound.camLeave();   // 바로 다른 카메라로 넘어가면 '잡음' 소리만
                 mActive = -1;
             }
             if (c >= 0) {
-                if (c != mActive && !(secLim > 0 && cType(c) == SEC_E)) sound.cam();
+                if (c != mActive) foundPlayed = false;
                 mActive = c;
                 mLastD = d;
+                found(c, d, soundRange);
                 publish(c, Math.max(0, d), now);
             } else {
                 s.camLim = 0;
@@ -157,10 +161,11 @@ public final class CamAlert {
             float diff = hdg ? angDiff(brg(y, x, active, cosLat), heading) : 0;
             if (d < 25 || diff > 100 || d > minD + 60) {
                 passCam(active, now);
-                sound.camLeave();
+                if (foundPlayed) sound.camLeave();
                 active = -1;
             } else {
                 minD = Math.min(minD, d);
+                found(active, d, soundRange);
                 publish(active, d, now);
                 publishSec(now);
                 return;
@@ -188,7 +193,8 @@ public final class CamAlert {
             if (best >= 0) {
                 active = best;
                 minD = bestD;
-                if (!(secLim > 0 && cType(best) == SEC_E)) sound.cam();
+                foundPlayed = false;
+                found(best, bestD, soundRange);
                 publish(best, bestD, now);
                 publishSec(now);
                 return;
@@ -207,7 +213,15 @@ public final class CamAlert {
         s.secTotal = secTotal;
         s.secRemain = secTotal > 0 ? Math.max(0, secTotal - secRun) : -1;
         s.secFixMs = now;
+        s.secSchool = secSchool;
         s.secLim = secLim;
+    }
+
+    /** '잡음' 소리: 카메라까지 25초 안으로 들어오면 한 번 (구간 안 끝 카메라는 안 울림) */
+    private void found(int c, float d, float soundRange) {
+        if (foundPlayed || d > soundRange) return;
+        foundPlayed = true;
+        if (!(secLim > 0 && cType(c) == SEC_E)) sound.cam();
     }
 
     private void passCam(int i, long now) {
@@ -219,6 +233,7 @@ public final class CamAlert {
             secUntil = now + 30 * 60_000L;
             secRun = 0;
             secTotal = mm != null ? mm.camSecLen(i) : secLen[i] * 10f;
+            secSchool = mm != null && mm.camSchool(i);
         } else if (cType(i) == SEC_E) secLim = 0;
     }
 
@@ -234,6 +249,7 @@ public final class CamAlert {
             return;
         }
         s.camKind = KIND[t >= 0 && t < KIND.length ? t : 0];
+        s.camSchool = mm != null && mm.camSchool(i);
         s.camLim = cLim(i);
         s.camDist = d;
         s.camFixMs = now;

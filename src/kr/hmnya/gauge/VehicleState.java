@@ -18,6 +18,8 @@ public final class VehicleState {
     public volatile boolean mil;
     /** 후진 스위치 (CGW1 0x541 바이트6 0x40) */
     public volatile boolean reverse;
+    /** 방향지시등 (CGW1): 램프가 켜졌던 마지막 시각. 깜빡이는 동안 계속 갱신 */
+    public volatile long turnLMs, turnRMs, hazardMs;
     public volatile float boostBar = Float.NaN;
     public volatile float throttlePct;
     public volatile float brakeBar;
@@ -50,6 +52,14 @@ public final class VehicleState {
     public volatile String camKind = "";
     public volatile float camDist = -1;
     public volatile long camFixMs;
+    /** 알림 중인 카메라 / 구간단속이 어린이보호구역 */
+    public volatile boolean camSchool, secSchool;
+
+    /** 경고 여유 km/h: 어린이보호구역·제한 30 이하는 0, 70 이하는 +3, 80 이상은 +5 */
+    public static float margin(int lim, boolean school) {
+        if (school || lim <= 30) return 0;
+        return lim <= 70 ? 3 : 5;
+    }
     /** 구간단속 중 (CamAlert): secLim 0이면 아님. secRemain = secFixMs 때 남은 거리(m), -1이면 모름 */
     public volatile int secLim;
     public volatile float secAvg, secRemain = -1, secTotal;
@@ -58,18 +68,19 @@ public final class VehicleState {
     public volatile float secEndDist = -1;
     public volatile long secEndFixMs;
 
-    /** 단속 카메라 앞에서 제한속도의 110% 넘음(구간단속 중엔 구간 평균이 넘음). GPS 20초 넘게 없으면 아님 — 화면 깜빡임·킨콘과 같은 기준 */
+    /** 단속 카메라 앞에서 제한속도 + 여유(margin) 넘음(구간단속 중엔 구간 평균이 넘음). GPS 20초 넘게 없으면 아님 — 화면 깜빡임·킨콘과 같은 기준 */
     public boolean overLimit(long now) {
         int cl = camLim > 0 && now - camFixMs < 20_000 ? camLim : 0;
-        if (cl > 0) return displaySpeed() > cl * 1.1f;
+        if (cl > 0) return displaySpeed() > cl + margin(cl, camSchool);
         int sl = secLim > 0 && now - secFixMs < 20_000 ? secLim : 0;
         if (sl <= 0) return false;
-        if (secAvg > sl * 1.1f) return true;
+        float sm = sl + margin(sl, secSchool);
+        if (secAvg > sm) return true;
         // 끝 카메라 300m 안: 지점 속도도 찍으니 순간 속도도 봄
         float ed = secEndDist;
         if (ed >= 0 && now - secEndFixMs < 20_000) {
             ed -= displaySpeed() / 3.6f * (now - secEndFixMs) / 1000f;
-            if (ed <= 300 && displaySpeed() > sl * 1.1f) return true;
+            if (ed <= 300 && displaySpeed() > sm) return true;
         }
         return false;
     }

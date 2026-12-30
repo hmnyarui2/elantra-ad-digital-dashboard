@@ -439,6 +439,7 @@ public final class GaugeView extends View {
 
     private void drive(Canvas c, long now, boolean stale) {
         float rpm = s.rpm;
+        turnBg(c, now);
 
         // ---- 단별 위치: 지금 속도로 각 단에 넣으면 몇 rpm인지 ----
         //  역할 색 — 현재 단: 최대출력이면 레몬, 연비면 초록, 아니면 하늘
@@ -538,6 +539,21 @@ public final class GaugeView extends View {
             int lc = rc == OTHER_COL ? 0xFFC9D1D9 : rc;
             text(c, fmtInt(rr), cx, 236, 28, withAlpha(lc, a), subNum, Paint.Align.CENTER);   // 페달 값과 안 겹치게 244→236
         }
+        // 깜빡이 화살표: rpm 바 아래 양끝. 그 자리에 단수 칸이 오면 단수 칸 우선 (화살표 생략, 배경 초록은 그대로)
+        int td = turnDir(now);
+        if (td != 0 && turnBlink(now)) {
+            for (int side = -1; side <= 1; side += 2) {
+                if (td != 2 && td != side) continue;
+                float ax = side < 0 ? 95 : 1385;
+                boolean hit = false;
+                for (int j = 0; j < mc; j++) {
+                    int gk = mg[j];
+                    if (anyLim > 0 && gr[gk - 1] >= 3500 && gr[gk - 1] <= 5000) continue;
+                    if (Math.abs(mbx[j] - ax) < 29 + 36 + 8) hit = true;
+                }
+                if (!hit) turnArrow(c, ax, 200, side, 72);
+            }
+        }
 
         // ---- 기어: 둥근 상자 (현재 단 역할 색) + 어두운 숫자 ----
         rect(c, 40, 258, 240, 232, 28, litCol);
@@ -591,6 +607,7 @@ public final class GaugeView extends View {
 
     private void drive2(Canvas c, long now) {
         float rpm = s.rpm;
+        turnBg(c, now);
         float spd = s.gearSpeed();
         int lim = logic.redlineNow - Config.GEAR_LIMIT_MARGIN;
         int cur = logic.displayGear > 0 ? logic.displayGear : logic.lastGear;
@@ -731,6 +748,72 @@ public final class GaugeView extends View {
             rect(c, mx, cy - 19, 46, 38, 8, withAlpha(rc, a));
             textVC(c, String.valueOf(gk), mx + 23, cy, 28, withAlpha(gearRoleText(gk, cur, pow, eco), a), bigNum, Paint.Align.CENTER);
         }
+        // 깜빡이 화살표: G 원 위 '제동' 글자 양옆
+        int td = turnDir(now);
+        if (td != 0 && turnBlink(now)) {
+            if (td == -1 || td == 2) turnArrow(c, 470, 62, -1, 64);
+            if (td == 1 || td == 2) turnArrow(c, 795, 62, 1, 64);
+        }
+    }
+
+    // ---------------- 방향지시등 ----------------
+
+    /** -1 좌, 1 우, 2 비상등(양쪽), 0 없음. 램프 신호가 0.7초 안에 있었으면 켜진 것 */
+    private int turnDir(long now) {
+        boolean l = now - s.turnLMs < 700, r = now - s.turnRMs < 700, h = now - s.hazardMs < 700;
+        if (h || (l && r)) return 2;
+        return l ? -1 : r ? 1 : 0;
+    }
+
+    private long turnStart;
+    /** 0.4초 켜짐 / 0.4초 꺼짐 (켠 순간부터 켜짐으로 시작) */
+    private boolean turnBlink(long now) {
+        return ((now - turnStart) / 400) % 2 == 0;
+    }
+
+    private final android.graphics.Matrix gm = new android.graphics.Matrix();
+    private android.graphics.LinearGradient turnGrad;
+
+    /** 켠 쪽 화면 절반: 가장자리 → 가운데로 옅어지는 초록 배경 (다른 것보다 먼저 그림) */
+    private void turnBg(Canvas c, long now) {
+        int td = turnDir(now);
+        if (td == 0) { turnStart = 0; return; }
+        if (turnStart == 0) turnStart = now;
+        if (!turnBlink(now)) return;
+        if (turnGrad == null)
+            turnGrad = new android.graphics.LinearGradient(0, 0, W / 2f, 0,
+                    new int[]{0x6B34D399, 0x2934D399, 0x0034D399}, new float[]{0f, 0.35f, 1f},
+                    android.graphics.Shader.TileMode.CLAMP);
+        p.setStyle(Paint.Style.FILL);
+        for (int side = -1; side <= 1; side += 2) {
+            if (td != 2 && td != side) continue;
+            gm.reset();
+            if (side > 0) { gm.setScale(-1, 1); gm.postTranslate(W, 0); }
+            turnGrad.setLocalMatrix(gm);
+            p.setShader(turnGrad);
+            if (side < 0) c.drawRect(0, 0, W / 2f, H, p); else c.drawRect(W / 2f, 0, W, H, p);
+            p.setShader(null);
+        }
+    }
+
+    private final Path arrowPath = new Path();
+
+    /** 초록 화살표 (dir -1 왼쪽, 1 오른쪽), sz = 가로 길이 */
+    private void turnArrow(Canvas c, float cx, float cy, int dir, float sz) {
+        float w = sz, h = sz * 0.86f, t = sz * 0.34f, k = dir;
+        float tip = cx + k * w / 2, neck = cx + k * (w / 2 - h * 0.55f), tail = cx - k * w / 2;
+        arrowPath.reset();
+        arrowPath.moveTo(tip, cy);
+        arrowPath.lineTo(neck, cy - h / 2);
+        arrowPath.lineTo(neck, cy - t / 2);
+        arrowPath.lineTo(tail, cy - t / 2);
+        arrowPath.lineTo(tail, cy + t / 2);
+        arrowPath.lineTo(neck, cy + t / 2);
+        arrowPath.lineTo(neck, cy + h / 2);
+        arrowPath.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(GREEN);
+        c.drawPath(arrowPath, p);
     }
 
     private static float wedgeW(float v) { return 14 + v / Config.RPM_MAX * 50; }

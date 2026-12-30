@@ -91,6 +91,10 @@ public final class CanDecoder {
                 break;
             case 0x541: // CGW1: 바이트6 = 0x40 이면 후진 (실차 확인: 평소 00, R 40)
                 s.reverse = (d[off + 6] & 0x40) != 0;
+                // 방향지시등 (opendbc CGW1: TurnSigLh 19|2, HazardSw 33|2, TurnSigRh 62|2, 리틀엔디언) — 실차 확인 전
+                if (((d[off + 2] >> 3) & 3) != 0) s.turnLMs = now;
+                if (((d[off + 7] >> 6) & 3) != 0) s.turnRMs = now;
+                if (((d[off + 4] >> 1) & 3) != 0) s.hazardMs = now;
                 listener.onEngineUpdate(now);
                 break;
             default:
