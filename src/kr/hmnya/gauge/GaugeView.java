@@ -27,6 +27,12 @@ public final class GaugeView extends View {
         boolean dongleUpdate();
         /** 로그 파일 전부 zip으로 묶어 공유 창. 묶을 파일 수 (0 = 없음) */
         int shareLogs();
+        /** 알림 중 카메라 '이 방향 아님' 저장. 알림 중 카메라 없으면 false */
+        boolean camBlock();
+        /** 방금 저장한 '이 방향 아님' 취소 */
+        void camUnblock();
+        int camBlockCount();
+        void camBlockClear();
     }
 
     private static final float W = 1480, H = 720;
@@ -42,7 +48,10 @@ public final class GaugeView extends View {
     private final CanDiag diag;
     private final Typeface mono = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
     // CAN 탭 버튼 영역 [x0,x1] × 5 (초기화, 표시, 기록, 데모, 입력 전환)
-    private final float[] diagBtn = new float[12];
+    private final float[] diagBtn = new float[14];
+    private long blockClearArmMs;
+    /** 카메라 알림 영역 (탭 → '이 방향 아님'), 없으면 null. chip = 저장 뒤 5초 '취소' 영역 */
+    private float[] camHit, chipHit;
     private int diagPage = 0, diagPages = 1;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Typeface num = Typeface.create("sans-serif-condensed", Typeface.BOLD);
@@ -111,6 +120,13 @@ public final class GaugeView extends View {
             }
             return;
         }
+        if (driveScreen()) {
+            long now = System.currentTimeMillis();
+            float[] ch = chipHit;
+            if (ch != null && now - s.camBlockMs < 5000 && in(ch, x, y)) { host.camUnblock(); chipHit = null; invalidate(); return; }
+            float[] h = camHit;
+            if (h != null && in(h, x, y) && host.camBlock()) { chipHit = h; invalidate(); return; }
+        }
         if (screen == SCR_DRIVE && y >= 540 && x >= 1104) { showLatG = !showLatG; return; }   // TPMS ↔ 횡G
         if (screen == SCR_DRIVE2 && x >= G_BTN_X && x < G_BTN_X + G_BTN_W && y >= G_BTN_Y - 16 && y < G_BTN_Y + G_BTN_H + 16) {
             gMode = !gMode;   // 왼쪽 4칸: 엔진 값 ↔ G 값
@@ -142,6 +158,11 @@ public final class GaugeView extends View {
             else if (x >= diagBtn[4] && x < diagBtn[5]) diag.toggleLog();
             else if (x >= diagBtn[6] && x < diagBtn[7]) host.toggleDemo();
             else if (x >= diagBtn[8] && x < diagBtn[9]) host.toggleSource();
+            else if (x >= diagBtn[12] && x < diagBtn[13]) {   // '이 방향 아님' 전부 지우기 (두 번 눌러야)
+                long now = System.currentTimeMillis();
+                if (now - blockClearArmMs < 3000) { host.camBlockClear(); blockClearArmMs = 0; }
+                else blockClearArmMs = now;
+            }
             else if (x >= diagBtn[10] && x < diagBtn[11]) {
                 dongleReqMs = System.currentTimeMillis();
                 s.dongleOta = 0;   // 이전 결과(예: 최신) 지우고 새 응답 기다림
@@ -540,8 +561,8 @@ public final class GaugeView extends View {
             text(c, fmtInt(rr), cx, 236, 28, withAlpha(lc, a), subNum, Paint.Align.CENTER);   // 페달 값과 안 겹치게 244→236
         }
         // 깜빡이 화살표: rpm 바 아래 양끝. 그 자리에 단수 칸이 오면 단수 칸 우선 (화살표 생략, 배경 초록은 그대로)
-        int td = turnDir(now);
-        if (td != 0 && turnBlink(now)) {
+        int td = s.turnDir(now);
+        if (td != 0 && s.turnOn(now)) {
             for (int side = -1; side <= 1; side += 2) {
                 if (td != 2 && td != side) continue;
                 float ax = side < 0 ? 95 : 1385;
@@ -569,11 +590,15 @@ public final class GaugeView extends View {
         int camCol = dsp > anyLim ? RED : AMBER;
         text(c, fmtInt(dsp), 1075, 418, 120, anyLim > 0 && !stale ? camCol : numCol, bigNum, Paint.Align.RIGHT);
         text(c, "km/h", 955, 456, 24, MUTED, txt, Paint.Align.CENTER);
-        if (camLim > 0) {   // 속도 칸 위: 표지판 + 종류 + 남은 거리
+        camHit = null;
+        if (camLim > 0) {   // 속도 칸 위: 표지판 + 종류 + 남은 거리 (누르면 '이 방향 아님')
             float sx = 872, sy = 214, rr = 60;
             camSign(c, sx, sy, rr, camLim);
             text(c, s.camKind, sx + rr + 22, sy - 14, 24, camCol, txtB, Paint.Align.LEFT);
             camDist(c, now, sx + rr + 22, sy + 46, 58, 24, 6);
+            camHit = new float[]{sx - rr - 10, sy - rr - 10, 1200, sy + rr + 10};
+        } else if (now - s.camBlockMs < 5000) {
+            blockChip(c, 812, 164, 388, 100);
         } else if (secLim > 0) {   // 구간단속 중: 표지판 + 남은 거리 + 구간 평균 + 진행 막대
             secBlock(c, now, 872, 214, 60, secLim, 22, -12, 36, 46, 58, 812, 1150 - 812, 290);
         }
@@ -657,6 +682,7 @@ public final class GaugeView extends View {
         text(c, gMode ? "엔진 값" : "G 값", G_BTN_X + G_BTN_W / 2, G_BTN_Y + 32, 20, gMode ? BG : MUTED, txtB, Paint.Align.CENTER);
 
         // ---- 오른쪽: RPM, 속도, 기어, 레브매칭 칩 ----
+        camHit = null;
         float ix = 950, iw = 270;
         text(c, fmtInt(rpm), ix + iw, 110, 100, logic.redlineActive ? RED : WHITE, bigNum, Paint.Align.RIGHT);
         text(c, "rpm", ix + iw, 144, 22, MUTED, txt, Paint.Align.RIGHT);
@@ -672,10 +698,13 @@ public final class GaugeView extends View {
             float sx = ix + 52;
             secBlock(c, now, sx, 630, 52, secLim, 18, -8, 32, 40, 48, sx - 52, 1236 - (sx - 52), 692);
         } else if (camLim > 0) {
-            float sx = ix + 52, sy = 634, rr = 52;                  // 아래: 표지판 + 종류 + 남은 거리
+            float sx = ix + 52, sy = 634, rr = 52;                  // 아래: 표지판 + 종류 + 남은 거리 (누르면 '이 방향 아님')
             camSign(c, sx, sy, rr, camLim);
             text(c, s.camKind, sx + rr + 18, sy - 12, 22, camCol, txtB, Paint.Align.LEFT);
             camDist(c, now, sx + rr + 18, sy + 40, 48, 22, 6);
+            camHit = new float[]{ix - 10, sy - rr - 10, 1240, sy + rr + 10};
+        } else if (now - s.camBlockMs < 5000) {
+            blockChip(c, ix - 6, 590, 1236 - ix + 6, 88);
         }
         text(c, "km/h", ix + iw, 288, 22, MUTED, txt, Paint.Align.RIGHT);
         rect(c, ix + iw - 170, 310, 170, 170, 22, litCol);
@@ -749,8 +778,8 @@ public final class GaugeView extends View {
             textVC(c, String.valueOf(gk), mx + 23, cy, 28, withAlpha(gearRoleText(gk, cur, pow, eco), a), bigNum, Paint.Align.CENTER);
         }
         // 깜빡이 화살표: G 원 위 '제동' 글자 양옆
-        int td = turnDir(now);
-        if (td != 0 && turnBlink(now)) {
+        int td = s.turnDir(now);
+        if (td != 0 && s.turnOn(now)) {
             if (td == -1 || td == 2) turnArrow(c, 470, 62, -1, 64);
             if (td == 1 || td == 2) turnArrow(c, 795, 62, 1, 64);
         }
@@ -758,28 +787,13 @@ public final class GaugeView extends View {
 
     // ---------------- 방향지시등 ----------------
 
-    /** -1 좌, 1 우, 2 비상등(양쪽), 0 없음. 램프 신호가 0.7초 안에 있었으면 켜진 것 */
-    private int turnDir(long now) {
-        boolean l = now - s.turnLMs < 700, r = now - s.turnRMs < 700, h = now - s.hazardMs < 700;
-        if (h || (l && r)) return 2;
-        return l ? -1 : r ? 1 : 0;
-    }
-
-    private long turnStart;
-    /** 0.4초 켜짐 / 0.4초 꺼짐 (켠 순간부터 켜짐으로 시작) */
-    private boolean turnBlink(long now) {
-        return ((now - turnStart) / 350) % 2 == 0;
-    }
-
     private final android.graphics.Matrix gm = new android.graphics.Matrix();
     private android.graphics.LinearGradient turnGrad;
 
     /** 켠 쪽 화면 절반: 가장자리 → 가운데로 옅어지는 초록 배경 (다른 것보다 먼저 그림) */
     private void turnBg(Canvas c, long now) {
-        int td = turnDir(now);
-        if (td == 0) { turnStart = 0; return; }
-        if (turnStart == 0) turnStart = now;
-        if (!turnBlink(now)) return;
+        int td = s.turnDir(now);
+        if (td == 0 || !s.turnOn(now)) return;
         if (turnGrad == null)
             turnGrad = new android.graphics.LinearGradient(0, 0, W / 2f, 0,
                     new int[]{0x6B34D399, 0x2934D399, 0x0034D399}, new float[]{0f, 0.35f, 1f},
@@ -794,6 +808,19 @@ public final class GaugeView extends View {
             if (side < 0) c.drawRect(0, 0, W / 2f, H, p); else c.drawRect(W / 2f, 0, W, H, p);
             p.setShader(null);
         }
+    }
+
+    private static boolean in(float[] r, float x, float y) { return x >= r[0] && x < r[2] && y >= r[1] && y < r[3]; }
+
+    /** '이 방향 아님' 저장 뒤 5초: 안내 + 취소 버튼 (누르면 되돌림) */
+    private void blockChip(Canvas c, float x, float y, float w, float h) {
+        rect(c, x, y, w, h, 16, TILE);
+        text(c, "이 방향 아님 저장", x + 22, y + h / 2 - 4, 24, FG, txtB, Paint.Align.LEFT);
+        text(c, "이 방향에선 다시 안 알림", x + 22, y + h / 2 + 26, 18, MUTED, txt, Paint.Align.LEFT);
+        float bw = 110;
+        rect(c, x + w - bw - 14, y + 14, bw, h - 28, 12, AMBER);
+        text(c, "취소", x + w - bw / 2 - 14, y + h / 2 + 9, 24, BG, txtB, Paint.Align.CENTER);
+        chipHit = new float[]{x, y, x + w, y + h};
     }
 
     private final Path arrowPath = new Path();
@@ -1089,6 +1116,9 @@ public final class GaugeView extends View {
         x = button(c, x + 24, "데모", host.demoOn(), 3);
         x = button(c, x, "입력: " + host.sourceLabel().split(" ")[0], false, 4);
         x = button(c, x + 24, "동글 업데이트", false, 5);
+        int nb = host.camBlockCount();
+        x = button(c, x + 24, now - blockClearArmMs < 3000 ? "한 번 더: 전부 지움" : "이 방향 아님 " + nb + "개",
+                now - blockClearArmMs < 3000, 6);
 
         List<CanDiag.Row> rows = diag.snapshot();
         boolean live = now - diag.lastPacketMs < 1000;
@@ -1098,7 +1128,7 @@ public final class GaugeView extends View {
                   + String.format(Locale.US, " · %.1f km/h per 1000rpm · 속도 보정 ×%.3f (%d회)%s",
                         s.kmhPer1000(), s.speedCal, s.speedCalN,
                         Float.isNaN(s.gpsKmh) ? "" : String.format(Locale.US, " · GPS %.0f", s.gpsKmh));
-        text(c, info, x + 8, 116, 15, live ? MUTED : RED, txt, Paint.Align.LEFT);
+        text(c, info, SAFE, 147, 15, live ? MUTED : RED, txt, Paint.Align.LEFT);   // 버튼 줄 아래 (버튼이 늘어서)
 
         // 2열 표. 노란 바이트 = '바뀜 초기화' 이후 값이 바뀐 바이트
         final float top = 176, rowH = 21.5f, colW = (W - 72) / 2f;

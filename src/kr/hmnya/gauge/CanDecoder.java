@@ -8,6 +8,8 @@ public final class CanDecoder {
     public interface Listener { void onEngineUpdate(long nowMs); }
 
     private final VehicleState s;
+    private boolean passPrev;
+    private long passEdgeMs, passDownMs;
     private final Listener listener;
     private int frameCount;
     private long fpsWindowStart;
@@ -95,6 +97,18 @@ public final class CanDecoder {
                 if (((d[off + 2] >> 3) & 3) != 0) s.turnLMs = now;
                 if (((d[off + 7] >> 6) & 3) != 0) s.turnRMs = now;
                 if (((d[off + 4] >> 1) & 3) != 0) s.hazardMs = now;
+                // 패싱 스위치 (opendbc CGW1 CF_Gway_PassingSW 51|1) — 실차 확인 전. 1.5초 안에 두 번 → '이 방향 아님'
+                // 한 번 누름 = 0.06~1초 눌렀다 뗌 (계속 바뀌는 다른 비트면 안 걸리게)
+                boolean pass = ((d[off + 6] >> 3) & 1) != 0;
+                if (pass && !passPrev) passDownMs = now;
+                if (!pass && passPrev) {
+                    long held = now - passDownMs;
+                    if (held >= 60 && held <= 1000) {
+                        if (now - passEdgeMs < 1500) { s.passDoubleMs = now; passEdgeMs = 0; }
+                        else passEdgeMs = now;
+                    }
+                }
+                passPrev = pass;
                 listener.onEngineUpdate(now);
                 break;
             default:

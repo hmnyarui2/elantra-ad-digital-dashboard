@@ -8,7 +8,7 @@ import android.media.AudioTrack;
 public final class Sound {
     private static final int SR = 44100;
 
-    private final AudioTrack shift, redline, gA, gB, gC, gD, boot, warm, alert, block, cam, leave, over;
+    private final AudioTrack shift, redline, gA, gB, gC, gD, boot, warm, alert, block, cam, leave, over, turnOn, turnOff;
 
     public Sound() {
         shift = make(seq(new float[][]{{3000, 70}}, 0.55f, false));
@@ -23,6 +23,8 @@ public final class Sound {
         cam = make(bells(new double[][]{{3135.96, 0, 0.45, 8}}));   // 킨 (G7): 단속카메라 잡음
         leave = make(bells(new double[][]{{2093.0, 0, 0.45, 8}, {3135.96, 0.15, 0.45, 8}, {4186.01, 0.30, 0.55, 7}}));   // C7-G7-C8: 알림 끝
         over = make(bells(new double[][]{{2489.02, 0, 0.45, 8}, {2217.46, 0.36, 0.6, 6.5}}));   // 킨콘 (D#7 → C#7): 제한속도 넘는 동안 반복
+        turnOn = make(drop(1760.0));     // 깜빡이 켜짐: A6 물방울 '똑'
+        turnOff = make(drop(1479.98));   // 깜빡이 꺼짐: F#6
         alert = make(seq(new float[][]{{880, 180}, {0, 80}, {660, 260}}, 0.8f, true));
     }
 
@@ -39,6 +41,9 @@ public final class Sound {
     public void camLeave() { play(leave); }
     /** 제한속도 초과 차임 (DriveLogic이 1.15초마다) */
     public void overspeed() { play(over); }
+    /** 방향지시등 깜빡임 (켜짐 / 꺼짐) */
+    public void turnOn() { play(turnOn); }
+    public void turnOff() { play(turnOff); }
     /** 바로 아랫단으로 내리면 과회전 */
     public void block() { play(block); }
     public void grade(char g) {
@@ -57,6 +62,22 @@ public final class Sound {
             t.play();
         } catch (IllegalStateException ignored) {
         }
+    }
+
+    /** 물방울 '똑': 0.7배 음에서 4ms 만에 목표음으로 올라가고, 35ms에서 끊김 (울림 없음) */
+    private static short[] drop(double f1) {
+        int n = (int) (SR * 0.035), fade = (int) (SR * 0.004);
+        short[] out = new short[n];
+        double ph = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SR;
+            double f = f1 + (f1 * 0.7 - f1) * Math.exp(-t / 0.004);
+            ph += 2 * Math.PI * f / SR;
+            double env = (1 - Math.exp(-t / 0.0004)) * Math.exp(-t * 25);
+            if (i >= n - fade) env *= (n - i) / (double) fade;
+            out[i] = (short) (Math.sin(ph) * env * 0.35 * 32767);
+        }
+        return out;
     }
 
     /** 기계식 차임: 금속 막대들 {주파수Hz, 시작초, 길이초, 감쇠} (배음비 1, 2.756, 5.404) */

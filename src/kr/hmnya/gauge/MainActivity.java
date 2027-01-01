@@ -223,7 +223,7 @@ public final class MainActivity extends Activity implements GaugeView.Host {
     public void setDiag(boolean on) { ble.setDiag(on); }
 
     /**
-     * 기록 탭 "로그 공유": shift_*.csv·gear_*.csv 전부를 zip 하나로 묶어 공유 창(카톡·드라이브 등) 띄움.
+     * 기록 탭 "로그 공유": shift_*.csv·gear_*.csv·cam_*.csv 전부를 zip 하나로 묶어 공유 창(카톡·드라이브 등) 띄움.
      * 묶을 파일 수 (0이면 공유 안 함). zip은 백그라운드에서 만들고 다 되면 공유 창.
      */
     @Override
@@ -233,7 +233,7 @@ public final class MainActivity extends Activity implements GaugeView.Host {
         final java.util.List<java.io.File> fs = new java.util.ArrayList<>();
         if (all != null) for (java.io.File f : all) {
             String nm = f.getName();
-            if ((nm.startsWith("shift_") || nm.startsWith("gear_")) && nm.endsWith(".csv")) fs.add(f);
+            if ((nm.startsWith("shift_") || nm.startsWith("gear_") || nm.startsWith("cam_")) && nm.endsWith(".csv")) fs.add(f);
         }
         if (fs.isEmpty()) return 0;
         new Thread(() -> {
@@ -268,6 +268,18 @@ public final class MainActivity extends Activity implements GaugeView.Host {
         }).start();
         return fs.size();
     }
+
+    @Override
+    public boolean camBlock() { return gps.cam.blockActive(); }
+
+    @Override
+    public void camUnblock() { gps.cam.unblockLast(); }
+
+    @Override
+    public int camBlockCount() { return gps.cam.blockCount(); }
+
+    @Override
+    public void camBlockClear() { gps.cam.clearBlocks(); }
 
     @Override
     public boolean dongleUpdate() { return source == 2 && ble.dongleUpdate(); }

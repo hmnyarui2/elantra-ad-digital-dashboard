@@ -53,7 +53,7 @@ public final class CamAlert {
         this.s = s;
         this.sound = sound;
         app = c.getApplicationContext();
-        new Thread(() -> { load(app); loadMap(); }, "cams").start();
+        new Thread(() -> { load(app); loadMap(); loadBlocks(); }, "cams").start();
     }
 
     /** 폰에 받아 둔 도로망 지도 열기 (MapUpdater가 새로 받은 뒤에도 부름) */
@@ -117,6 +117,10 @@ public final class CamAlert {
         boolean hdg = loc.hasBearing() && kmh > 15;
         float heading = loc.getBearing();
         double cosLat = Math.cos(Math.toRadians(y));
+        if (hdg) lastHdg = heading;
+        // 패싱 두 번 → 알림 중 카메라 '이 방향 아님'
+        long pd = s.passDoubleMs;
+        if (pd != passHandled) { passHandled = pd; if (now - pd < 3000) blockActive(); }
 
         // 구간단속 중: 달린 거리 쌓기 (GPS 속도, 없으면 계기 속도)
         if (secLim > 0) {
@@ -136,6 +140,10 @@ public final class CamAlert {
             // 알림 중인 카메라는 속도를 줄여 범위가 줄어도 지나갈 때까지 유지
             float r2 = mActive >= 0 ? Math.max(range, mLastD + 100) : range;
             int c = m.curLink >= 0 ? m.camAhead(r2, passed, now) : -1;
+            for (int k = 0; k < 4 && c >= 0 && isBlocked(m.camLat(c), m.camLon(c), lastHdg); k++) {
+                passed.put(c, now);   // '이 방향 아님' → 건너뛰고 그다음 카메라
+                c = m.camAhead(r2, passed, now);
+            }
             float d = m.aheadDist;
             if (mActive >= 0 && c != mActive) {   // 경로에서 사라짐: 바로 앞이었으면 지나간 것
                 if (mLastD < 80) passCam(mActive, now);
@@ -152,6 +160,7 @@ public final class CamAlert {
                 s.camLim = 0;
             }
             publishSec(now);
+            log(loc, kmh, now, m, c, d);
             return;
         }
 
@@ -168,6 +177,7 @@ public final class CamAlert {
                 found(active, d, soundRange);
                 publish(active, d, now);
                 publishSec(now);
+                log(loc, kmh, now, null, active, d);
                 return;
             }
         }
@@ -184,6 +194,7 @@ public final class CamAlert {
                     float d = dist(y, x, i, cosLat);
                     if (d > range || d >= bestD || d < 25) continue;
                     if (angDiff(brg(y, x, i, cosLat), heading) > 30) continue;
+                    if (isBlocked(la[i] / 1e6, lo[i] / 1e6, heading)) continue;
                     Long t = passed.get(i);
                     if (t != null && now - t < 120_000) continue;
                     best = i;
@@ -197,12 +208,135 @@ public final class CamAlert {
                 found(best, bestD, soundRange);
                 publish(best, bestD, now);
                 publishSec(now);
+                log(loc, kmh, now, null, best, bestD);
                 return;
             }
         }
 
         s.camLim = 0;
         publishSec(now);
+        log(loc, kmh, now, null, -1, -1);
+    }
+
+    // ---------------- 주행 기록: cam_yyyyMMdd.csv (GPS마다 한 줄, 놓친 카메라 원인 찾기용) ----------------
+    private String logMark = "";   // 이번 줄 표시 (block / unblock)
+    private java.io.Writer logW;
+    private String logDay;
+    private int logN;
+
+    private void log(Location loc, float kmh, long now, RoadMap m, int cam, float d) {
+        java.io.File dir = DriveLogic.logDir;
+        if (dir == null) return;
+        try {
+            java.util.Date t = new java.util.Date(now);
+            String day = new java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(t);
+            if (logW == null || !day.equals(logDay)) {
+                if (logW != null) logW.close();
+                java.io.File f = new java.io.File(dir, "cam_" + day + ".csv");
+                boolean fresh = !f.exists();
+                logW = new java.io.BufferedWriter(new java.io.OutputStreamWriter(new java.io.FileOutputStream(f, true), "UTF-8"));
+                logDay = day;
+                if (fresh) logW.write("time,lat,lon,acc_m,gps_kmh,bearing,bearing_ok,kmh,map_ver,link,along_m,cam,cam_lim,cam_m,found,over,mark\n");
+                cleanOldLogs(dir, now);
+            }
+            logW.write(String.format(java.util.Locale.US, "%s,%.6f,%.6f,%.0f,%.1f,%.0f,%d,%.0f,%d,%d,%.0f,%d,%d,%.0f,%d,%d,%s%n",
+                    new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(t),
+                    loc.getLatitude(), loc.getLongitude(), loc.hasAccuracy() ? loc.getAccuracy() : -1f,
+                    kmh, loc.hasBearing() ? loc.getBearing() : -1f, loc.hasBearing() ? 1 : 0, s.displaySpeed(),
+                    m != null ? m.version : 0, m != null ? m.curLink : -1, m != null ? m.curAlong : -1f,
+                    cam, cam >= 0 ? cLim(cam) : 0, d, foundPlayed ? 1 : 0, s.overLimit(now) ? 1 : 0, logMark));
+            logMark = "";
+            if (++logN % 10 == 0) logW.flush();
+        } catch (Exception e) {
+            logW = null;
+        }
+    }
+
+    // ---------------- '이 방향 아님': 카메라 좌표 + 들어온 방향으로 폰에 저장 (지도 새로 받아도 유지) ----------------
+    private final ArrayList<float[]> blocks = new ArrayList<>();   // {위도, 경도, 방향(-1 = 모름)}
+    private float lastHdg = -1;
+    private long passHandled;
+
+    private java.io.File blockFile() { return new java.io.File(app.getFilesDir(), "cam_blocks.txt"); }
+
+    private void loadBlocks() {
+        ArrayList<float[]> L = new ArrayList<>();
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(blockFile()))) {
+            String ln;
+            while ((ln = r.readLine()) != null) {
+                String[] a = ln.split(",");
+                if (a.length >= 3) L.add(new float[]{Float.parseFloat(a[0]), Float.parseFloat(a[1]), Float.parseFloat(a[2])});
+            }
+        } catch (Exception ignored) {}
+        synchronized (blocks) { blocks.clear(); blocks.addAll(L); }
+    }
+
+    private void saveBlocks() {
+        StringBuilder sb = new StringBuilder();
+        synchronized (blocks) {
+            for (float[] b : blocks) sb.append(String.format(java.util.Locale.US, "%.6f,%.6f,%.0f%n", b[0], b[1], b[2]));
+        }
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(blockFile())) {
+            out.write(sb.toString().getBytes("UTF-8"));
+        } catch (Exception ignored) {}
+    }
+
+    /** 30m 안, 방향 60° 안이면 '이 방향 아님' (반대 방향에서 오면 그대로 알림) */
+    private boolean isBlocked(double cy, double cx, float hdg) {
+        synchronized (blocks) {
+            if (blocks.isEmpty()) return false;
+            double cosLat = Math.cos(Math.toRadians(cy));
+            for (float[] b : blocks) {
+                double dy = (b[0] - cy) * 110540, dx = (b[1] - cx) * 111320 * cosLat;
+                if (dx * dx + dy * dy > 900) continue;
+                if (b[2] < 0 || hdg < 0 || angDiff(b[2], hdg) <= 60) return true;
+            }
+        }
+        return false;
+    }
+
+    /** 알림 중 카메라를 '이 방향 아님'으로 저장 (화면 표지판 탭 / 패싱 두 번). 알림 중 카메라가 없으면 false */
+    public boolean blockActive() {
+        double cy, cx;
+        int c;
+        if (mm != null && mActive >= 0) { c = mActive; cy = mm.camLat(c); cx = mm.camLon(c); }
+        else if (mm == null && active >= 0) { c = active; cy = la[c] / 1e6; cx = lo[c] / 1e6; }
+        else return false;
+        synchronized (blocks) { blocks.add(new float[]{(float) cy, (float) cx, lastHdg}); }
+        saveBlocks();
+        long now = System.currentTimeMillis();
+        passed.put(c, now);
+        mActive = active = -1;
+        foundPlayed = false;
+        s.camLim = 0;
+        s.camBlockMs = now;
+        logMark = "block";
+        sound.camLeave();
+        return true;
+    }
+
+    /** 방금 저장한 '이 방향 아님' 취소 */
+    public void unblockLast() {
+        synchronized (blocks) { if (!blocks.isEmpty()) blocks.remove(blocks.size() - 1); }
+        saveBlocks();
+        passed.clear();
+        s.camBlockMs = 0;
+        logMark = "unblock";
+    }
+
+    public int blockCount() { synchronized (blocks) { return blocks.size(); } }
+
+    public void clearBlocks() {
+        synchronized (blocks) { blocks.clear(); }
+        saveBlocks();
+    }
+
+    /** cam_*.csv는 30일 지난 것 지움 */
+    private static void cleanOldLogs(java.io.File dir, long now) {
+        java.io.File[] fs = dir.listFiles();
+        if (fs == null) return;
+        for (java.io.File f : fs)
+            if (f.getName().startsWith("cam_") && now - f.lastModified() > 30L * 86400_000L) f.delete();
     }
 
     /** 구간단속 화면값: 제한, 평균속도, 남은 거리 */
@@ -248,6 +382,7 @@ public final class CamAlert {
             s.secEndFixMs = now;
             return;
         }
+        s.camArmed = foundPlayed;
         s.camKind = KIND[t >= 0 && t < KIND.length ? t : 0];
         s.camSchool = mm != null && mm.camSchool(i);
         s.camLim = cLim(i);

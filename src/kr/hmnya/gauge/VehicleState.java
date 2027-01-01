@@ -20,6 +20,22 @@ public final class VehicleState {
     public volatile boolean reverse;
     /** 방향지시등 (CGW1): 램프가 켜졌던 마지막 시각. 깜빡이는 동안 계속 갱신 */
     public volatile long turnLMs, turnRMs, hazardMs;
+    private volatile long turnStart;
+
+    /** 방향지시등: -1 좌, 1 우, 2 비상등(양쪽), 0 없음. 램프 신호가 0.7초 안에 있었으면 켜진 것 */
+    public int turnDir(long now) {
+        boolean l = now - turnLMs < 700, r = now - turnRMs < 700, h = now - hazardMs < 700;
+        if (h || (l && r)) return 2;
+        return l ? -1 : r ? 1 : 0;
+    }
+
+    /** 깜빡임 켜짐 단계: 켠 순간부터 0.35초 켜짐 / 0.35초 꺼짐 (계기판과 같은 0.70초). 화면 화살표·소리가 같이 씀 */
+    public boolean turnOn(long now) {
+        if (turnDir(now) == 0) { turnStart = 0; return false; }
+        long t0 = turnStart;
+        if (t0 == 0) turnStart = t0 = now;
+        return ((now - t0) / 350) % 2 == 0;
+    }
     public volatile float boostBar = Float.NaN;
     public volatile float throttlePct;
     public volatile float brakeBar;
@@ -54,6 +70,12 @@ public final class VehicleState {
     public volatile long camFixMs;
     /** 알림 중인 카메라 / 구간단속이 어린이보호구역 */
     public volatile boolean camSchool, secSchool;
+    /** 알림 중인 카메라의 '킨'(잡음) 소리가 울렸는지 — 울린 뒤에만 제한속도 초과 킨콘·화면 깜빡임 */
+    public volatile boolean camArmed;
+    /** 패싱(상향등 당김) 1.5초 안에 두 번 한 때 (CanDecoder) → 알림 중 카메라 '이 방향 아님' */
+    public volatile long passDoubleMs;
+    /** '이 방향 아님' 저장한 때 (화면에 5초 '취소') */
+    public volatile long camBlockMs;
 
     /** 경고 여유 km/h: 어린이보호구역·제한 30 이하는 0, 70 이하는 +3, 80 이상은 +5 */
     public static float margin(int lim, boolean school) {
@@ -70,7 +92,7 @@ public final class VehicleState {
 
     /** 단속 카메라 앞에서 제한속도 + 여유(margin) 넘음(구간단속 중엔 구간 평균이 넘음). GPS 20초 넘게 없으면 아님 — 화면 깜빡임·킨콘과 같은 기준 */
     public boolean overLimit(long now) {
-        int cl = camLim > 0 && now - camFixMs < 20_000 ? camLim : 0;
+        int cl = camLim > 0 && camArmed && now - camFixMs < 20_000 ? camLim : 0;
         if (cl > 0) return displaySpeed() > cl + margin(cl, camSchool);
         int sl = secLim > 0 && now - secFixMs < 20_000 ? secLim : 0;
         if (sl <= 0) return false;

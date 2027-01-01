@@ -136,6 +136,8 @@ public final class DriveLogic implements CanDecoder.Listener {
     }
     public float over5000Pct() { return movingMs == 0 ? 0 : over5000Ms * 100f / movingMs; }
 
+    private boolean lastTurnOn;
+
     @Override
     public void onEngineUpdate(long now) {
         float rpm = s.rpm;
@@ -162,6 +164,13 @@ public final class DriveLogic implements CanDecoder.Listener {
         boolean shift = !red && !s.clutch && rpm >= Math.min(Config.SHIFT_RPM, redlineNow - 500);
         shiftActive = shift;
         if (shift && now - lastShiftBeep >= 220) { sound.shift(); lastShiftBeep = now; }
+
+        // ---- 방향지시등 소리: 화면 화살표와 같은 박자 (켜짐 A6, 꺼짐 F#6) ----
+        boolean ton = s.turnOn(now);
+        if (ton != lastTurnOn) {
+            if (ton) sound.turnOn(); else if (s.turnDir(now) != 0) sound.turnOff();
+            lastTurnOn = ton;
+        }
 
         // ---- 단속 카메라 앞 제한속도 초과(구간단속은 평균 초과) 동안 킨콘 반복 ----
         if (s.overLimit(now) && now - lastOverChime >= 1150) { sound.overspeed(); lastOverChime = now; }
