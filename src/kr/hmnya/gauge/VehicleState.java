@@ -20,7 +20,30 @@ public final class VehicleState {
     public volatile boolean reverse;
     /** 방향지시등 (CGW1): 램프가 켜졌던 마지막 시각. 깜빡이는 동안 계속 갱신 */
     public volatile long turnLMs, turnRMs, hazardMs;
-    private volatile long turnStart;
+    // 깜빡임 박자: CAN 램프 신호가 켜질 때마다 기준점을 30%씩 따라가고 주기도 실제 간격으로 고침 → 계기판과 어긋남이 쌓이지 않음
+    private volatile long turnAnchor, lampRise;
+    private volatile float turnPeriod = 700;
+    private volatile boolean lampPrev;
+    /** CAN → 동글 → 블루투스 지연만큼 앞당겨 켬 (영상 실측 약 0.08초) */
+    public static final int TURN_LEAD_MS = 80;
+
+    /** CanDecoder: CGW1 받을 때마다 램프 신호(좌·우·비상 중 하나라도) */
+    public void turnLamp(boolean on, long now) {
+        if (on && !lampPrev) {
+            long gap = now - lampRise, a = turnAnchor;
+            if (lampRise == 0 || gap > 1500 || a == 0) {
+                turnAnchor = now;
+                turnPeriod = 700;
+            } else {
+                if (gap > 550 && gap < 850) turnPeriod += 0.2f * (gap - turnPeriod);
+                double P = turnPeriod;
+                double pred = a + Math.round((now - a) / P) * P;
+                turnAnchor = a + Math.round(0.3 * (now - pred));
+            }
+            lampRise = now;
+        }
+        lampPrev = on;
+    }
 
     /** 방향지시등: -1 좌, 1 우, 2 비상등(양쪽), 0 없음. 램프 신호가 0.7초 안에 있었으면 켜진 것 */
     public int turnDir(long now) {
@@ -29,12 +52,14 @@ public final class VehicleState {
         return l ? -1 : r ? 1 : 0;
     }
 
-    /** 깜빡임 켜짐 단계: 켠 순간부터 0.35초 켜짐 / 0.35초 꺼짐 (계기판과 같은 0.70초). 화면 화살표·소리가 같이 씀 */
+    /** 깜빡임 켜짐 단계: 계기판 램프에 맞춘 박자 (기본 0.70초, 절반 켜짐). 화면 화살표·소리가 같이 씀 */
     public boolean turnOn(long now) {
-        if (turnDir(now) == 0) { turnStart = 0; return false; }
-        long t0 = turnStart;
-        if (t0 == 0) turnStart = t0 = now;
-        return ((now - t0) / 350) % 2 == 0;
+        if (turnDir(now) == 0) { turnAnchor = 0; return false; }
+        long a = turnAnchor;
+        if (a == 0) turnAnchor = a = now;
+        double P = turnPeriod, ph = (now + TURN_LEAD_MS - a) % P;
+        if (ph < 0) ph += P;
+        return ph < P / 2;
     }
     public volatile float boostBar = Float.NaN;
     public volatile float throttlePct;
